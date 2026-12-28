@@ -1,12 +1,12 @@
 //! What the window holds, and everything that can be done to it.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use floem::ViewId;
-use floem::kurbo::Size;
+use floem::kurbo::{Point, Size};
 use floem::prelude::*;
 use floem::settle::PendingWork;
 use floem::window::Theme;
@@ -19,6 +19,7 @@ use crate::explorer::Tree;
 use crate::find::Find;
 use crate::frame::Menu;
 use crate::prefs::Prefs;
+use crate::terminal::{Shell, Terminal, shells};
 use crate::theme::{self, Colors};
 
 /// Names a root or a file for as long as the window has it. A folder that is
@@ -27,7 +28,7 @@ pub type Id = u64;
 
 pub fn next_id() -> Id {
     static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_add(1, Ordering::Relaxed)
+    LAST.fetch_add(1, Relaxed)
 }
 
 /// Run `work` on a thread of its own and `done` with the result on this one.
@@ -57,19 +58,114 @@ pub struct Root {
     pub scope: Scope,
 }
 
+/// What a tab shows. It only points to it, so moving a tab changes nothing else.
+#[derive(Clone)]
+pub enum Tab {
+    File(Rc<OpenFile>),
+    Terminal(Rc<Terminal>),
+}
+
+impl Tab {
+    pub fn id(&self) -> Id {
+        match self {
+            Self::File(file) => file.id,
+            Self::Terminal(terminal) => terminal.id,
+        }
+    }
+
+    fn root(&self) -> Id {
+        match self {
+            Self::File(file) => file.root,
+            Self::Terminal(terminal) => terminal.root,
+        }
+    }
+
+    pub fn file(self) -> Option<Rc<OpenFile>> {
+        if let Self::File(file) = self { Some(file) } else { None }
+    }
+
+    pub fn terminal(self) -> Option<Rc<Terminal>> {
+        if let Self::Terminal(terminal) = self { Some(terminal) } else { None }
+    }
+
+    fn focus(&self) {
+        match self {
+            Self::File(file) => file.focus(),
+            Self::Terminal(terminal) => terminal.focus(),
+        }
+    }
+}
+
+/// A row of tabs and the one in front.
+#[derive(Clone, Copy)]
+pub struct Group {
+    pub tabs: RwSignal<Vec<Tab>>,
+    pub front: RwSignal<Option<Id>>,
+}
+
+impl Group {
+    fn new() -> Self {
+        Self { tabs: RwSignal::new(Vec::new()), front: RwSignal::new(None) }
+    }
+
+    fn tab(self, id: Id) -> Option<Tab> {
+        self.tabs.with_untracked(|tabs| tabs.iter().find(|tab| tab.id() == id).cloned())
+    }
+
+    pub fn front(self) -> Option<Tab> {
+        let front = self.front.get()?;
+        self.tabs.with(|tabs| tabs.iter().find(|tab| tab.id() == front).cloned())
+    }
+
+    fn front_untracked(self) -> Option<Tab> {
+        self.tab(self.front.get_untracked()?)
+    }
+
+    /// Take tabs out. If the one in front was among them, nothing is in front, and
+    /// the answer says which is next to it.
+    fn take(self, taken: impl Fn(&Tab) -> bool) -> (Vec<Tab>, Option<Tab>) {
+        let (tabs, front) = (self.tabs.get_untracked(), self.front.get_untracked());
+        let at = tabs.iter().position(|tab| Some(tab.id()) == front).unwrap_or(0);
+        let (gone, kept): (Vec<_>, Vec<_>) = tabs.into_iter().partition(taken);
+        if gone.is_empty() {
+            return (gone, None);
+        }
+        let is_front_gone = gone.iter().any(|tab| Some(tab.id()) == front);
+        let next = kept.get(at.min(kept.len().saturating_sub(1))).filter(|_| is_front_gone).cloned();
+        if is_front_gone {
+            self.front.set(None);
+        }
+        self.tabs.set(kept);
+        (gone, next)
+    }
+}
+
 /// What is being closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Closing {
-    File(Id),
+    Tab(Id),
     Root(Id),
+    /// Those in a folder that is not trusted any more.
+    Terminals(Id),
     Window,
 }
 
-/// Files that would lose their edits.
+/// Where a shell starts, and which one.
 #[derive(Clone)]
-pub struct Question {
-    pub closing: Closing,
-    pub files: Vec<Rc<OpenFile>>,
+pub struct Launch {
+    pub root: Rc<Root>,
+    pub folder: PathBuf,
+    pub shell: &'static Shell,
+}
+
+#[derive(Clone)]
+pub enum Question {
+    /// Files that would lose their edits, and shells that would end.
+    Close { closing: Closing, files: Vec<Rc<OpenFile>>, terminals: Vec<Rc<Terminal>> },
+    /// A shell in a folder that is not trusted.
+    Trust(Launch),
+    /// Several lines for a shell that would run each of them at once.
+    Paste(Rc<Terminal>, String),
 }
 
 /// This window, for a dialog that belongs to it.
@@ -96,8 +192,11 @@ pub struct App {
     pub theme: RwSignal<Theme>,
     pub roots: RwSignal<Vec<Rc<Root>>>,
     pub tree: Tree,
-    pub files: RwSignal<Vec<Rc<OpenFile>>>,
-    pub active: RwSignal<Option<Id>>,
+    /// The tabs beside the explorer, and the terminals below them.
+    pub main: Group,
+    pub bottom: Group,
+    /// Whether the terminals below are shown.
+    pub panel: RwSignal<bool>,
     /// Counts the files asked for, so that only the last one comes to the front.
     asked: RwSignal<u64>,
     pub find: Find,
@@ -123,8 +222,9 @@ impl App {
             theme: RwSignal::new(theme),
             roots: RwSignal::new(Vec::new()),
             tree: Tree::new(),
-            files: RwSignal::new(Vec::new()),
-            active: RwSignal::new(None),
+            main: Group::new(),
+            bottom: Group::new(),
+            panel: RwSignal::new(false),
             asked: RwSignal::new(0),
             find: Find::new(),
             notice: RwSignal::new(None),
@@ -188,6 +288,9 @@ impl App {
     pub fn switch_theme(self) {
         let theme = if self.theme.get_untracked() == Theme::Dark { Theme::Light } else { Theme::Dark };
         self.theme.set(theme);
+        for terminal in self.terminals() {
+            terminal.shared.is_dark.store(theme == Theme::Dark, Relaxed);
+        }
         self.window.set_theme(Some(theme));
         if let Err(error) = self.prefs.with_untracked(|prefs| prefs.set_theme(theme)) {
             self.notice.set(Some(format!("The theme will not be remembered. {error}")));
@@ -219,10 +322,7 @@ impl App {
     /// Showing the folders goes to them, and hiding them to the file.
     pub fn toggle_sidebar(self) {
         self.sidebar.update(|shown| *shown = !*shown);
-        match self.active_file_untracked() {
-            Some(file) if !self.sidebar.get_untracked() => file.focus(),
-            _ => self.tree.focus(),
-        }
+        if self.sidebar.get_untracked() { self.tree.focus() } else { self.focus_main() }
     }
 
     /// Open folders in this order, beside those that are open.
@@ -280,6 +380,10 @@ impl App {
             self.notice.set(Some(format!("The decision about {name} could not be kept, so check it again. {error}")));
         }
         self.return_keyboard();
+        // No new ones start from here on. Those that run are not confined by it.
+        if root.trust.get_untracked() != Some(true) {
+            self.close(Closing::Terminals(root.id));
+        }
     }
 
     /// Read what is shown of every folder again, and look at the file in front.
@@ -294,27 +398,24 @@ impl App {
 
     // Files
 
-    fn file(self, id: Id) -> Option<Rc<OpenFile>> {
-        self.files.with_untracked(|files| files.iter().find(|file| file.id == id).cloned())
-    }
-
     pub fn active_file(self) -> Option<Rc<OpenFile>> {
-        let active = self.active.get()?;
-        self.files.with(|files| files.iter().find(|file| file.id == active).cloned())
+        self.main.front()?.file()
     }
 
     pub fn active_file_untracked(self) -> Option<Rc<OpenFile>> {
-        self.file(self.active.get_untracked()?)
+        self.main.front_untracked()?.file()
+    }
+
+    fn opened(self, path: &Path) -> Option<Id> {
+        let is_it = |tab: &&Tab| matches!(tab, Tab::File(file) if file.path == path);
+        self.main.tabs.with_untracked(|tabs| tabs.iter().find(is_it).map(Tab::id))
     }
 
     pub fn open_file(self, root: &Root, path: PathBuf) {
         self.asked.update(|asked| *asked += 1);
         let asked = self.asked.get_untracked();
-        let opened = move |path: &PathBuf| {
-            self.files.with_untracked(|files| files.iter().find(|file| file.path == *path).map(|file| file.id))
-        };
-        if let Some(id) = opened(&path) {
-            return self.show_file(id);
+        if let Some(id) = self.opened(&path) {
+            return self.show(id);
         }
         let (id, scope, from) = (root.id, root.scope, path.clone());
         background(
@@ -329,14 +430,14 @@ impl App {
                     Ok(contents) => contents,
                     Err(trouble) => return self.report(&path, "cannot be opened", &trouble),
                 };
-                let id = opened(&path).unwrap_or_else(|| {
+                let id = self.opened(&path).unwrap_or_else(|| {
                     let file = OpenFile::new(scope.create_child(), id, path, contents);
                     let id = file.id;
-                    self.files.update(|files| files.push(file));
+                    self.main.tabs.update(|tabs| tabs.push(Tab::File(file)));
                     id
                 });
                 if self.asked.get_untracked() == asked {
-                    self.show_file(id);
+                    self.show(id);
                 }
             },
         );
@@ -349,30 +450,6 @@ impl App {
             Trouble::Failed(why) => why,
         };
         self.notice.set(Some(format!("{} {what}. {why}", disk::name(path))));
-    }
-
-    pub fn show_file(self, id: Id) {
-        let is_hidden = self.active.get_untracked() != Some(id);
-        if let Some(file) = self.active_file_untracked().filter(|_| is_hidden) {
-            file.keep_scroll();
-        }
-        self.active.set(Some(id));
-        if let Some(file) = self.file(id) {
-            if is_hidden {
-                file.restore_scroll();
-            }
-            file.look_at_disk();
-            // It may have got its editor just now.
-            Timer::next_frame(move || file.focus());
-        }
-    }
-
-    /// Go to the tab after the one in front, or before it.
-    pub fn next_file(self, forward: bool) {
-        let files = self.files.get_untracked();
-        let Some(at) = files.iter().position(|file| Some(file.id) == self.active.get_untracked()) else { return };
-        let step = if forward { 1 } else { files.len() - 1 };
-        self.show_file(files[(at + step) % files.len()].id);
     }
 
     pub fn save(self) {
@@ -402,57 +479,275 @@ impl App {
         });
     }
 
+    // Tabs
+
+    fn groups(self) -> [Group; 2] {
+        [self.main, self.bottom]
+    }
+
+    fn group_of(self, id: Id) -> Option<Group> {
+        self.groups().into_iter().find(|group| group.tab(id).is_some())
+    }
+
+    /// Bring it to the front of its group and give it the keyboard.
+    pub fn show(self, id: Id) {
+        let Some(group) = self.group_of(id) else { return };
+        let Some(tab) = group.tab(id) else { return };
+        let is_hidden = group.front.get_untracked() != Some(id);
+        if let Some(Tab::File(before)) = group.front_untracked().filter(|_| is_hidden) {
+            before.keep_scroll();
+        }
+        group.front.set(Some(id));
+        match &tab {
+            Tab::File(file) => {
+                if is_hidden {
+                    file.restore_scroll();
+                }
+                file.look_at_disk();
+            }
+            Tab::Terminal(_) if group.front == self.bottom.front => self.panel.set(true),
+            Tab::Terminal(_) => {}
+        }
+        // It may have got its view just now.
+        Timer::next_frame(move || tab.focus());
+    }
+
+    /// Go to the tab after the one in front, or before it, where the keyboard is.
+    pub fn next_tab(self, forward: bool) {
+        let group = self.terminal_in_use().and_then(|terminal| self.group_of(terminal.id)).unwrap_or(self.main);
+        let tabs = group.tabs.get_untracked();
+        let Some(at) = tabs.iter().position(|tab| Some(tab.id()) == group.front.get_untracked()) else { return };
+        let step = if forward { 1 } else { tabs.len() - 1 };
+        self.show(tabs[(at + step) % tabs.len()].id());
+    }
+
+    /// Without a tab this is the explorer.
+    fn focus_main(self) {
+        match self.main.front_untracked() {
+            Some(tab) => tab.focus(),
+            None => self.tree.focus(),
+        }
+    }
+
+    /// Something else in the group comes to the front, or the keyboard goes on.
+    fn show_next(self, group: Group, next: Option<Tab>) {
+        match next {
+            Some(next) => self.show(next.id()),
+            None if group.front == self.bottom.front => {
+                self.panel.set(false);
+                self.focus_main();
+            }
+            None => self.tree.focus(),
+        }
+    }
+
+    // Terminals
+
+    pub fn terminals(self) -> Vec<Rc<Terminal>> {
+        self.groups().iter().flat_map(|group| group.tabs.get_untracked()).filter_map(Tab::terminal).collect()
+    }
+
+    /// The one that has the keyboard.
+    pub fn terminal_in_use(self) -> Option<Rc<Terminal>> {
+        self.terminals().into_iter().find(|terminal| terminal.has_keyboard.get_untracked())
+    }
+
+    /// The one to use unless another is chosen, which is then remembered.
+    fn shell(self) -> &'static Shell {
+        let chosen = self.prefs.with_untracked(Prefs::shell);
+        let shells = shells();
+        shells.iter().find(|shell| Some(&shell.name) == chosen.as_ref()).unwrap_or(&shells[0])
+    }
+
+    /// The folder of whatever had the keyboard last. Nothing if that is unclear.
+    fn root_in_use(self) -> Option<Rc<Root>> {
+        let roots = self.roots.get_untracked();
+        if let [only] = &roots[..] {
+            return Some(only.clone());
+        }
+        let last = self.keyboard.get_untracked();
+        if last.is_some() && last == self.tree.view.get_untracked() {
+            let selected = self.tree.selected.get_untracked()?;
+            return roots.into_iter().find(|root| selected.starts_with(&root.path));
+        }
+        let terminal = self.terminals().into_iter().find(|terminal| last.is_some() && terminal.view.get() == last);
+        let id = terminal.map(Tab::Terminal).or(self.main.front_untracked())?.root();
+        roots.into_iter().find(|root| root.id == id)
+    }
+
+    /// Start a shell in the folder that is in use, or ask in which one.
+    pub fn new_terminal(self, at: Point) {
+        match self.root_in_use() {
+            Some(root) => self.open_terminal(root.clone(), root.path.clone(), self.shell()),
+            None if self.has_roots() => self.open_menu(self.in_each_root(Menu::new(at))),
+            None => {}
+        }
+    }
+
+    fn in_each_root(self, menu: Menu) -> Menu {
+        let roots = self.roots.get_untracked();
+        let hints = disk::hints(&roots.iter().map(|root| root.path.clone()).collect::<Vec<_>>());
+        roots.into_iter().zip(hints).fold(menu, |menu, (root, hint)| {
+            menu.item(format!("New in {}", disk::name(&root.path)), hint, move || {
+                self.open_terminal(root.clone(), root.path.clone(), self.shell());
+            })
+        })
+    }
+
+    /// Every folder and every shell that a terminal can have.
+    pub fn terminal_choices(self, at: Point) -> Menu {
+        let used = self.shell();
+        shells().iter().fold(self.in_each_root(Menu::new(at)).rule(), |menu, shell| {
+            let note = if shell.name == used.name { "in use" } else { "" };
+            menu.item(shell.name.clone(), note, move || {
+                if let Err(error) = self.prefs.with_untracked(|prefs| prefs.set_shell(&shell.name)) {
+                    self.notice.set(Some(format!("The shell will not be remembered. {error}")));
+                }
+                match self.root_in_use() {
+                    Some(root) => self.open_terminal(root.clone(), root.path.clone(), shell),
+                    None => self.new_terminal(at),
+                }
+            })
+        })
+    }
+
+    pub fn open_terminal_here(self, root: &Rc<Root>, folder: PathBuf) {
+        self.open_terminal(root.clone(), folder, self.shell());
+    }
+
+    /// Every shell starts here, and none in a folder that is not trusted.
+    fn open_terminal(self, root: Rc<Root>, folder: PathBuf, shell: &'static Shell) {
+        if root.trust.get_untracked() != Some(true) {
+            return self.question.set(Some(Question::Trust(Launch { root, folder, shell })));
+        }
+        let is_dark = self.theme.get_untracked() == Theme::Dark;
+        let terminal = Terminal::new(root.scope.create_child(), root.id, folder, shell, is_dark);
+        let id = terminal.id;
+        self.bottom.tabs.update(|tabs| tabs.push(Tab::Terminal(terminal)));
+        self.show(id);
+    }
+
+    pub fn trust_and_open(self, launch: Launch) {
+        self.question.set(None);
+        self.decide_trust(&launch.root, true);
+        if launch.root.trust.get_untracked() == Some(true) {
+            self.open_terminal(launch.root, launch.folder, launch.shell);
+        }
+    }
+
+    pub fn is_below(self, id: Id) -> bool {
+        self.bottom.tab(id).is_some()
+    }
+
+    /// From below the tabs into them, or back. The shell does not notice.
+    pub fn move_terminal(self, id: Id) {
+        let (from, to) = if self.is_below(id) { (self.bottom, self.main) } else { (self.main, self.bottom) };
+        let (moved, next) = from.take(|tab| tab.id() == id);
+        self.show_next(from, next);
+        if let Some(Tab::File(before)) = to.front_untracked() {
+            before.keep_scroll();
+        }
+        to.tabs.update(|tabs| tabs.extend(moved));
+        self.show(id);
+    }
+
+    /// The keyboard goes to the terminals below, or away from them, which hides them.
+    pub fn go_to_panel(self) {
+        let front = self.bottom.front.get_untracked();
+        let is_there = self.terminal_in_use().is_some_and(|terminal| Some(terminal.id) == front);
+        match front.filter(|_| self.panel.get_untracked() && !is_there) {
+            Some(id) => self.show(id),
+            None => self.toggle_panel(),
+        }
+    }
+
+    pub fn toggle_panel(self) {
+        let is_shown = self.panel.get_untracked();
+        match self.bottom.front.get_untracked() {
+            None => self.new_terminal(Point::new(self.window_size().width / 2.0, theme::TITLE_BAR)),
+            Some(id) if !is_shown => self.show(id),
+            Some(_) => {
+                self.panel.set(false);
+                self.focus_main();
+            }
+        }
+    }
+
+    /// What can be done to a tab, after what is in the menu already.
+    pub fn tab_menu(self, menu: Menu, id: Id) -> Menu {
+        let is_terminal = self.group_of(id).and_then(|group| group.tab(id)).is_some_and(|tab| tab.terminal().is_some());
+        let way = if self.is_below(id) { "Move to Editor" } else { "Move to Bottom" };
+        let menu = if is_terminal { menu.item(way, "", move || self.move_terminal(id)) } else { menu };
+        menu.item("Close", "", move || _ = self.close(Closing::Tab(id)))
+    }
+
     // Closing
 
-    /// Close it, or ask first if edits would be lost. Whether it was closed.
+    /// Close it, or ask first if something would be lost. Whether it was closed.
     pub fn close(self, closing: Closing) -> bool {
-        let files = self.files.get_untracked();
-        let concerned = files.into_iter().filter(|file| match closing {
-            Closing::File(id) => file.id == id,
-            Closing::Root(id) => file.root == id,
+        let is_meant = |tab: &Tab| match closing {
+            Closing::Tab(id) => tab.id() == id,
+            Closing::Root(id) => tab.root() == id,
+            Closing::Terminals(id) => tab.root() == id && matches!(tab, Tab::Terminal(_)),
             Closing::Window => true,
-        });
-        let unsaved: Vec<_> = concerned.filter(|file| file.unsaved.get_untracked()).collect();
-        if unsaved.is_empty() {
+        };
+        let (mut files, mut terminals) = (Vec::new(), Vec::new());
+        for tab in self.groups().iter().flat_map(|group| group.tabs.get_untracked()).filter(is_meant) {
+            match tab {
+                Tab::File(file) if file.unsaved.get_untracked() => files.push(file),
+                Tab::Terminal(terminal) if terminal.is_live() => terminals.push(terminal),
+                _ => {}
+            }
+        }
+        if files.is_empty() && terminals.is_empty() {
             self.finish_closing(closing);
             return true;
         }
-        self.question.set(Some(Question { closing, files: unsaved }));
+        self.question.set(Some(Question::Close { closing, files, terminals }));
         false
     }
 
-    pub fn cancel_closing(self) {
+    pub fn cancel_question(self) {
         self.question.set(None);
         self.return_keyboard();
     }
 
-    pub fn discard_and_close(self) {
-        if let Some(question) = self.question.get_untracked() {
+    /// Close without saving anything, and end what still runs.
+    pub fn close_anyway(self) {
+        if let Some(Question::Close { closing, .. }) = self.question.get_untracked() {
             self.question.set(None);
-            self.finish_closing(question.closing);
+            self.finish_closing(closing);
         }
     }
 
     /// Close once every file is on disk. If one is not, everything stays.
     pub fn save_and_close(self) {
-        let Some(Question { closing, files }) = self.question.get_untracked() else { return };
+        let Some(Question::Close { closing, files, .. }) = self.question.get_untracked() else { return };
         let (left, failed) = (Rc::new(Cell::new(files.len())), Rc::new(Cell::new(None)));
+        // The terminals were part of the question.
+        let is_all_saved = {
+            let files = files.clone();
+            move || files.iter().all(|file| !file.unsaved.get_untracked())
+        };
+        let is_all_saved = Rc::new(is_all_saved);
         for file in &files {
-            let (id, left, failed) = (file.id, left.clone(), failed.clone());
+            let (id, left, failed, is_all_saved) = (file.id, left.clone(), failed.clone(), is_all_saved.clone());
             file.save(move |saved| {
                 if !saved {
                     failed.set(Some(id));
                 }
                 left.set(left.get() - 1);
                 // It may have been cancelled meanwhile.
-                let is_asked =
-                    self.question.with_untracked(|now| now.as_ref().is_some_and(|now| now.closing == closing));
+                let is_asked = self
+                    .question
+                    .with_untracked(|now| matches!(now, Some(Question::Close { closing: now, .. }) if *now == closing));
                 if left.get() > 0 || !is_asked {
                     return;
                 }
                 self.question.set(None);
                 match failed.get() {
-                    Some(id) => self.show_file(id),
+                    Some(id) => self.show(id),
+                    None if is_all_saved() => self.finish_closing(closing),
                     None => _ = self.close(closing),
                 }
             });
@@ -461,9 +756,12 @@ impl App {
 
     fn finish_closing(self, closing: Closing) {
         match closing {
-            Closing::File(id) => self.drop_files(|file| file.id == id),
+            Closing::Tab(id) => self.drop_tabs(|tab| tab.id() == id),
+            Closing::Terminals(id) => {
+                self.drop_tabs(|tab| tab.root() == id && matches!(tab, Tab::Terminal(terminal) if terminal.is_live()));
+            }
             Closing::Root(id) => {
-                self.drop_files(|file| file.root == id);
+                self.drop_tabs(|tab| tab.root() == id);
                 let Some(root) = self.root(id) else { return };
                 self.roots.update(|roots| roots.retain(|root| root.id != id));
                 self.tree.forget(&root.path);
@@ -474,21 +772,24 @@ impl App {
         }
     }
 
-    fn drop_files(self, dropped: impl Fn(&OpenFile) -> bool) {
-        let files = self.files.get_untracked();
-        let at = files.iter().position(|file| Some(file.id) == self.active.get_untracked()).unwrap_or(0);
-        let (gone, kept): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| dropped(file));
-        let is_active_gone = gone.iter().any(|file| Some(file.id) == self.active.get_untracked());
-        let next = kept.get(at.min(kept.len().saturating_sub(1))).map(|file| file.id);
-        self.files.set(kept);
-        if is_active_gone {
-            self.active.set(None);
-            match next {
-                Some(next) => self.show_file(next),
-                None => self.tree.focus(),
+    fn drop_tabs(self, dropped: impl Fn(&Tab) -> bool) {
+        let mut all_gone = Vec::new();
+        for group in self.groups() {
+            let had_front = group.front.get_untracked().is_some();
+            let (gone, next) = group.take(&dropped);
+            if had_front && group.front.get_untracked().is_none() {
+                self.show_next(group, next);
             }
+            all_gone.extend(gone);
         }
         // Their views still have to go.
-        Timer::next_frame(move || gone.iter().for_each(|file| file.close()));
+        Timer::next_frame(move || {
+            for tab in all_gone {
+                match tab {
+                    Tab::File(file) => file.close(),
+                    Tab::Terminal(terminal) => terminal.close(),
+                }
+            }
+        });
     }
 }

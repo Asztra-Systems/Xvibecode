@@ -179,7 +179,7 @@ pub fn view(app: App) -> impl IntoView {
                 .items_center()
                 .border_bottom(1.0)
                 .border_color(app.colors().rule)
-                .apply_if(!find.is_open.get() || app.active.get().is_none(), |s| s.hide())
+                .apply_if(!find.is_open.get() || app.active_file().is_none(), |s| s.hide())
         })
 }
 

@@ -1,4 +1,4 @@
-//! Xvibecode: several folders, their files and one editor in one window.
+//! Xvibecode: several folders, their files and their terminals in one window.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -8,7 +8,10 @@ mod editor;
 mod explorer;
 mod find;
 mod frame;
+mod keys;
 mod prefs;
+mod screen;
+mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme;

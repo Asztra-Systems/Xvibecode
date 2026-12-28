@@ -3,10 +3,11 @@
 //! A style reads the colors through [`App::colors`], so a change of theme
 //! reaches everything that is open without making it anew.
 
+use alacritty_terminal::vte::ansi::NamedColor;
 use floem::prelude::*;
-use floem::style::{BoxShadow, Style};
+use floem::style::{BoxShadow, Style, TextOverflow};
 use floem::taffy::Overflow;
-use floem::text::{FONT_CONTEXT, FontWeight};
+use floem::text::{FONT_CONTEXT, FontWeight, OverflowWrap, WordBreak};
 use floem::views::PlaceholderTextClass;
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::window::Theme;
@@ -21,8 +22,13 @@ pub const FOOTER: f64 = 26.0;
 pub const GAP: f64 = 8.0;
 
 /// What the packaged font lacks comes from the system's own.
-const INTERFACE: &str = "IBM Plex Sans, Segoe UI, sans-serif";
+const INTERFACE: &str = "IBM Plex Sans, Segoe UI, Segoe UI Symbol, sans-serif";
 pub const CODE: &str = "Cascadia Code, Cascadia Mono, Consolas, monospace";
+/// Without ligatures, as each character has a place of its own. The signs that
+/// programs like to draw with are only in the font for symbols.
+pub const TERMINAL: &str = "Cascadia Mono, Consolas, Segoe UI Symbol, monospace";
+/// Characters that take two places. That font has pictures as well, without color.
+pub const TERMINAL_WIDE: &str = "Segoe UI Emoji, Cascadia Mono, Consolas, Segoe UI Symbol, monospace";
 
 pub struct Colors {
     pub window: Color,
@@ -65,7 +71,55 @@ pub struct Colors {
     pub warning_back: Color,
     pub warning_border: Color,
     pub close: Color,
+
+    /// What a terminal calls black, red, green, yellow, blue, magenta, cyan and
+    /// white, and then the bright ones.
+    ansi: [Color; 16],
 }
+
+impl Colors {
+    /// One of the 256 colors of a terminal, or of those that come after them.
+    pub fn terminal(&self, index: usize) -> Color {
+        const TEXT: usize = NamedColor::Foreground as usize;
+        const GROUND: usize = NamedColor::Background as usize;
+        const DIM: usize = NamedColor::DimBlack as usize;
+        const DIM_END: usize = NamedColor::DimWhite as usize;
+        let level = |step: usize| if step == 0 { 0 } else { 55 + 40 * step as u8 };
+        match index {
+            0..16 => self.ansi[index],
+            16..232 => {
+                let color = index - 16;
+                Color::from_rgb8(level(color / 36), level(color / 6 % 6), level(color % 6))
+            }
+            232..=255 => {
+                let gray = 8 + 10 * (index - 232) as u8;
+                Color::from_rgb8(gray, gray, gray)
+            }
+            GROUND => self.editor,
+            DIM..=DIM_END => self.ansi[index - DIM].with_alpha(FAINT),
+            TEXT.. => self.text,
+        }
+    }
+
+    /// The same behind text. White is white there, also in the light theme, which
+    /// has to darken it as the color of a letter.
+    pub fn terminal_ground(&self, index: usize) -> Color {
+        match index {
+            7 => LIGHT.selected,
+            15 => LIGHT.explorer,
+            _ => self.terminal(index),
+        }
+    }
+
+    /// White, black and plain text on one of those. A program cannot know how light
+    /// the color is here, so this is what reads best.
+    pub fn terminal_text_on(ground: Color) -> Color {
+        if ground.discard_alpha().relative_luminance() > 0.19 { LIGHT.text } else { DARK.ansi[15] }
+    }
+}
+
+/// How much is left of a color that a program wants faint.
+pub const FAINT: f32 = 0.6;
 
 const fn rgb(hex: u32) -> Color {
     Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -105,6 +159,24 @@ static DARK: Colors = Colors {
     warning_back: rgb(0x2c271c),
     warning_border: rgb(0x554d34),
     close: rgb(0xb42d31),
+    ansi: [
+        rgb(0x33353a),
+        rgb(0xe07b80),
+        rgb(0x8fc17a),
+        rgb(0xd9b96c),
+        rgb(0x79a5e3),
+        rgb(0xc590d9),
+        rgb(0x68bcc7),
+        rgb(0xc9ccd1),
+        rgb(0x858a93),
+        rgb(0xf0959a),
+        rgb(0xb3d495),
+        rgb(0xf0d58f),
+        rgb(0xa4bde1),
+        rgb(0xdcb0ea),
+        rgb(0x92d6df),
+        rgb(0xf4f5f5),
+    ],
 };
 
 static LIGHT: Colors = Colors {
@@ -137,6 +209,24 @@ static LIGHT: Colors = Colors {
     warning_back: rgb(0xf8f6f2),
     warning_border: rgb(0xe2dbcb),
     close: rgb(0xb03035),
+    ansi: [
+        rgb(0x1c1d20),
+        rgb(0xb03035),
+        rgb(0x30631b),
+        rgb(0x725207),
+        rgb(0x2b5fae),
+        rgb(0x8a3a9f),
+        rgb(0x11666f),
+        rgb(0x5b5e66),
+        rgb(0x6e727a),
+        rgb(0xc9403f),
+        rgb(0x3f7d26),
+        rgb(0x8f6a0c),
+        rgb(0x3d6fc4),
+        rgb(0x9f4fb5),
+        rgb(0x1a7c87),
+        rgb(0x484b52),
+    ],
 };
 
 pub fn colors(theme: Theme) -> &'static Colors {
@@ -144,6 +234,11 @@ pub fn colors(theme: Theme) -> &'static Colors {
         Theme::Dark => &DARK,
         Theme::Light => &LIGHT,
     }
+}
+
+/// The same without what belongs to the window, for a thread.
+pub fn colors_of(is_dark: bool) -> &'static Colors {
+    if is_dark { &DARK } else { &LIGHT }
 }
 
 pub fn register_fonts() {
@@ -228,6 +323,12 @@ pub fn shortened() -> Style {
     Style::new().min_width(0.0).text_ellipsis()
 }
 
+/// Text that goes on in the next line. A long path has no space to do that at.
+pub fn wrapped() -> Style {
+    let (overflow_wrap, word_break) = (OverflowWrap::Anywhere, WordBreak::Normal);
+    Style::new().min_width(0.0).text_overflow(TextOverflow::Wrap { overflow_wrap, word_break })
+}
+
 pub mod icons {
     macro_rules! icons {
         ($($name:ident $file:literal)*) => {
@@ -237,6 +338,7 @@ pub mod icons {
     icons! {
         CLOSE "x"
         DOWN "chevron-down"
+        DOWN_TO "arrow-down-to-line"
         FILE "file"
         FOLDER "folder"
         FOLDER_ADD "folder-plus"
@@ -245,12 +347,16 @@ pub mod icons {
         MAXIMIZE "square"
         MINIMIZE "minus"
         MOON "moon"
+        PANEL "panel-bottom"
+        PLUS "plus"
         REFRESH "refresh-cw"
         RESTORE "copy"
         RIGHT "chevron-right"
         SIDEBAR "panel-left"
         SUN "sun"
+        TERMINAL "square-terminal"
         UP "chevron-up"
+        UP_TO "arrow-up-to-line"
         WARNING "warning"
     }
 }

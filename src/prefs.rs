@@ -42,6 +42,15 @@ impl Prefs {
         }
     }
 
+    /// The name of the shell that was chosen last.
+    pub fn shell(&self) -> Option<String> {
+        Some(fs::read_to_string(self.folder().ok()?.join("shell.txt")).ok()?.trim().to_owned())
+    }
+
+    pub fn set_shell(&self, name: &str) -> io::Result<()> {
+        self.replace("shell.txt", &format!("{name}\n"))
+    }
+
     pub fn set_theme(&self, theme: Theme) -> io::Result<()> {
         self.replace("theme.txt", if theme == Theme::Dark { "dark\n" } else { "light\n" })
     }

@@ -45,9 +45,9 @@ pub struct Tree {
     /// The folders that are open. One that is closed is forgotten, with all
     /// that is open below it.
     open: RwSignal<HashMap<PathBuf, Folder>>,
-    selected: RwSignal<Option<PathBuf>>,
+    pub selected: RwSignal<Option<PathBuf>>,
     turn: RwSignal<u64>,
-    view: RwSignal<Option<ViewId>>,
+    pub view: RwSignal<Option<ViewId>>,
     has_keyboard: RwSignal<bool>,
 }
 
@@ -279,7 +279,8 @@ pub fn view(app: App) -> impl IntoView {
     tree.view.set(Some(id));
     let list = list
         .on_event(listener::KeyDown, move |_, pressed| {
-            let is_ours = key(app, &rows.get_untracked(), &pressed.event);
+            // Some keys are offered to every view when nobody wanted them.
+            let is_ours = tree.has_keyboard.get_untracked() && key(app, &rows.get_untracked(), &pressed.event);
             if is_ours { EventPropagation::Stop } else { EventPropagation::Continue }
         })
         .on_event_cont(listener::FocusGained, move |_, _| {
@@ -349,16 +350,30 @@ fn row_view(app: App, row: Row) -> impl IntoView {
     let has_keys = Memo::new(move |_| {
         app.tree.has_keyboard.get() && at.is_some() && app.tree.selected.with(|selected| *selected == at)
     });
-    let menu_of = if let Item::Root { id, .. } = row.item { Some(id) } else { None };
+    // A terminal starts in the folder itself, or in the one that a file is in.
+    let row_menu = {
+        let row = row.clone();
+        move |at: Point| {
+            let path = row.path()?;
+            let root = app.roots.get_untracked().into_iter().find(|root| path.starts_with(&root.path))?;
+            if root.path == *path {
+                return Some(root_menu(app, &root, at));
+            }
+            let is_folder = matches!(&row.item, Item::Entry(entry) if entry.kind == Kind::Folder);
+            let folder = if is_folder { path } else { path.parent()? }.to_owned();
+            Some(Menu::new(at).item(TERMINAL_HERE, "", move || app.open_terminal_here(&root, folder.clone())))
+        }
+    };
     let line = Stack::horizontal().children(parts);
     let id = line.view_id();
     let line = line
         .on_event_stop(listener::Click, move |_, _| choose(app, &row))
         .on_event_cont(listener::PointerDown, move |_, press| {
-            let root = menu_of.filter(|_| press.button == Some(PointerButton::Secondary)).and_then(|id| app.root(id));
-            if let Some(root) = root {
+            if press.button == Some(PointerButton::Secondary) {
                 let at = id.visual_rect_no_clip().origin() + press.state.logical_point().to_vec2();
-                app.open_menu(root_menu(app, &root, at));
+                if let Some(menu) = row_menu(at) {
+                    app.open_menu(menu);
+                }
             }
         })
         .accessible_role(Role::TreeItem)
@@ -389,10 +404,14 @@ fn aside(app: App, text: impl Into<String>) -> impl IntoView {
     Label::new(text.into()).style(move |s| s.apply(shortened()).font_size(12.0).color(app.colors().subtle))
 }
 
+const TERMINAL_HERE: &str = "Open Terminal Here";
+
 fn root_menu(app: App, root: &Rc<Root>, at: Point) -> Menu {
-    let (decided, refreshed, id) = (root.clone(), root.clone(), root.id);
+    let (started, decided, refreshed, id) = (root.clone(), root.clone(), root.clone(), root.id);
     let is_trusted = root.trust.get_untracked() == Some(true);
     Menu::new(at)
+        .item(TERMINAL_HERE, "", move || app.open_terminal_here(&started, started.path.clone()))
+        .rule()
         .item(if is_trusted { "Revoke Trust" } else { "Trust Folder" }, "", move || {
             app.decide_trust(&decided, !is_trusted);
         })
@@ -441,9 +460,9 @@ fn trust_question(app: App) -> impl IntoView {
         Stack::vertical()
             .children((
                 Label::new(format!("{}{hint} is {state}.", disk::name(&root.path)))
-                    .style(|s| s.apply(semibold()).text_wrap()),
+                    .style(|s| s.apply(semibold()).apply(theme::wrapped())),
                 Label::new("You can browse and edit it either way. Only trusted folders may start programs such as a terminal or Git.")
-                    .style(move |s| s.font_size(12.0).line_height(1.4).color(app.colors().muted).text_wrap()),
+                    .style(move |s| s.apply(theme::wrapped()).font_size(12.0).line_height(1.4).color(app.colors().muted)),
                 Stack::horizontal().children(buttons).style(|s| s.gap(6.0).flex_wrap(floem::taffy::FlexWrap::Wrap)),
             ))
             .style(move |s| {

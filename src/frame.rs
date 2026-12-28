@@ -13,7 +13,7 @@ use floem::style::FocusScope;
 use floem::views::{DragResizeWindowArea, DragWindowArea};
 use floem::window::ResizeDirection;
 
-use crate::app::App;
+use crate::app::{App, Tab};
 use crate::disk;
 use crate::theme::{self, icon, icon_button, icons, row_button, semibold, shortened};
 
@@ -21,9 +21,17 @@ pub fn title_bar(app: App) -> impl IntoView {
     let is_dark = move || app.theme.get() == floem::window::Theme::Dark;
     let sidebar = move || if app.sidebar.get() { "Hide the folders (Ctrl+B)" } else { "Show the folders (Ctrl+B)" };
     let sidebar = icon_button(app, || icons::SIDEBAR, sidebar, move || app.toggle_sidebar());
+    let panel = move || match app.bottom.front.get() {
+        None => "New terminal (Ctrl+`)",
+        Some(_) if app.panel.get() => "Hide the terminals (Ctrl+`)",
+        Some(_) => "Show the terminals (Ctrl+`)",
+    };
+    let panel = icon_button(app, || icons::PANEL, panel, move || app.toggle_panel());
     let controls = Stack::horizontal()
         .children((
-            Stack::new().children(sidebar).style(move |s| s.apply_if(!app.has_roots(), |s| s.hide())),
+            Stack::horizontal()
+                .children((sidebar, panel))
+                .style(move |s| s.gap(4.0).apply_if(!app.has_roots(), |s| s.hide())),
             icon_button(
                 app,
                 move || if is_dark() { icons::SUN } else { icons::MOON },
@@ -153,18 +161,20 @@ pub fn edges(app: App) -> Vec<DragResizeWindowArea> {
     [North, South, West, East, NorthWest, NorthEast, SouthWest, SouthEast].map(edge).into()
 }
 
-/// How the file in front is doing, and how it is written to disk.
+/// How the file in front is doing, and how it is written to disk. Of a terminal it
+/// says where it was started.
 pub fn status(app: App) -> impl IntoView {
-    let state = move || match app.active_file() {
-        None => "",
-        Some(file) if file.trouble.with(Option::is_some) => "Not saved",
-        Some(file) if file.unsaved.get() => "Unsaved",
-        Some(_) => "Saved",
+    let state = move || match app.main.front() {
+        None => String::new(),
+        Some(Tab::Terminal(terminal)) => disk::shown(&terminal.folder),
+        Some(Tab::File(file)) if file.trouble.with(Option::is_some) => "Not saved".into(),
+        Some(Tab::File(file)) if file.unsaved.get() => "Unsaved".into(),
+        Some(Tab::File(_)) => "Saved".into(),
     };
     let format = move || app.active_file().map(|file| file.format()).unwrap_or_default();
     Stack::horizontal()
         .children((
-            Label::new(state).style(move |s| s.color(app.colors().subtle)),
+            Label::new(state).style(move |s| s.apply(shortened()).color(app.colors().subtle)),
             Empty::new().style(|s| s.flex_grow(1.0)),
             Label::new(format),
             Label::new(concat!("Xvibecode ", env!("CARGO_PKG_VERSION"))),
