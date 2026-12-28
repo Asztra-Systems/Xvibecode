@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.96"
 license = "Apache-2.0"
 description = "A small desktop editor for working in several folders at once."
-repository = "https://github.com/wntvyy/Xvibecode"
+repository = "https://github.com/Asztra-Systems/Xvibecode"
 publish = false
 
 [dependencies]
