@@ -13,6 +13,11 @@ publish = false
 # this application relies on is checked against it.
 floem = { git = "https://github.com/lapce/floem", rev = "80b5d76166c93e3a486020848437409f23d5d038" }
 
+# The file dialogs that Floem shows, and has already. Its own way to them leaves
+# out which window they belong to, and then they can end up behind it.
+raw-window-handle = "0.6"
+rfd = { version = "0.17", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 # Replaces a file and keeps its permissions, which the standard library cannot.
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

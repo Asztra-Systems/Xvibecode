@@ -1,0 +1,350 @@
+//! The colors, type and measures of the window, and its small controls.
+//!
+//! A style reads the colors through [`App::colors`], so a change of theme
+//! reaches everything that is open without making it anew.
+
+use floem::prelude::*;
+use floem::style::{BoxShadow, Style};
+use floem::taffy::Overflow;
+use floem::text::{FONT_CONTEXT, FontWeight};
+use floem::views::PlaceholderTextClass;
+use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
+use floem::window::Theme;
+
+use crate::app::App;
+
+pub const TITLE_BAR: f64 = 46.0;
+/// The header of the explorer and the row of tabs.
+pub const STRIP: f64 = 40.0;
+pub const FOOTER: f64 = 26.0;
+/// Around the panes and between them.
+pub const GAP: f64 = 8.0;
+
+/// What the packaged font lacks comes from the system's own.
+const INTERFACE: &str = "IBM Plex Sans, Segoe UI, sans-serif";
+pub const CODE: &str = "Cascadia Code, Cascadia Mono, Consolas, monospace";
+
+pub struct Colors {
+    pub window: Color,
+    pub explorer: Color,
+    pub editor: Color,
+    /// Menus, dialogs and notices.
+    pub raised: Color,
+    pub tooltip: Color,
+    pub on_tooltip: Color,
+
+    pub text: Color,
+    pub muted: Color,
+    pub subtle: Color,
+
+    /// Around a pane.
+    pub ring: Color,
+    /// Below a header.
+    pub rule: Color,
+    /// Around what is raised.
+    pub border: Color,
+    /// Around a button, and the grip between two panes.
+    pub strong_border: Color,
+    pub shadow: Color,
+
+    pub hover: Color,
+    pub selected: Color,
+    pub focus: Color,
+    pub primary: Color,
+    pub primary_hover: Color,
+    /// The line under a tab, and a grip that is held.
+    pub accent: Color,
+    pub accent_text: Color,
+
+    pub selection: Color,
+    pub current_line: Color,
+    pub scrollbar: Color,
+
+    pub good: Color,
+    pub warning: Color,
+    pub warning_back: Color,
+    pub warning_border: Color,
+    pub close: Color,
+}
+
+const fn rgb(hex: u32) -> Color {
+    Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+const fn rgba(hex: u32, alpha: u8) -> Color {
+    Color::from_rgba8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, alpha)
+}
+
+static DARK: Colors = Colors {
+    window: rgb(0x141516),
+    explorer: rgb(0x1b1c1f),
+    editor: rgb(0x1f2022),
+    raised: rgb(0x27282b),
+    tooltip: rgb(0x3c3e42),
+    on_tooltip: rgb(0xf4f5f5),
+    text: rgb(0xe4e5e7),
+    muted: rgb(0xabaeb4),
+    subtle: rgb(0x969aa1),
+    ring: rgba(0xffffff, 12),
+    rule: rgb(0x242527),
+    border: rgb(0x2d2e31),
+    strong_border: rgb(0x737780),
+    shadow: rgba(0x000000, 130),
+    hover: rgb(0x2b2c2f),
+    selected: rgb(0x333438),
+    focus: rgb(0x7199d6),
+    primary: rgb(0x5974a0),
+    primary_hover: rgb(0x536c95),
+    accent: rgb(0x7f9fcf),
+    accent_text: rgb(0xa4bde1),
+    selection: rgb(0x2f4260),
+    current_line: rgba(0xffffff, 8),
+    scrollbar: rgba(0x969aa1, 77),
+    good: rgb(0xb3d495),
+    warning: rgb(0xe4cc8b),
+    warning_back: rgb(0x2c271c),
+    warning_border: rgb(0x554d34),
+    close: rgb(0xb42d31),
+};
+
+static LIGHT: Colors = Colors {
+    window: rgb(0xe8e9ea),
+    explorer: rgb(0xf4f4f5),
+    editor: rgb(0xffffff),
+    raised: rgb(0xffffff),
+    tooltip: rgb(0x1c1e21),
+    on_tooltip: rgb(0xf4f5f5),
+    text: rgb(0x1c1d20),
+    muted: rgb(0x484b52),
+    subtle: rgb(0x5b5e66),
+    ring: rgba(0x000000, 18),
+    rule: rgb(0xe8e8ea),
+    border: rgb(0xdadbde),
+    strong_border: rgb(0x7e828a),
+    shadow: rgba(0x10141c, 48),
+    hover: rgb(0xe7e8e9),
+    selected: rgb(0xdcdddf),
+    focus: rgb(0x3d6fc4),
+    primary: rgb(0x46638f),
+    primary_hover: rgb(0x3f5a83),
+    accent: rgb(0x46638f),
+    accent_text: rgb(0x3a5784),
+    selection: rgb(0xcfdbec),
+    current_line: rgba(0x10141c, 12),
+    scrollbar: rgba(0x5b5e66, 82),
+    good: rgb(0x30631b),
+    warning: rgb(0x725207),
+    warning_back: rgb(0xf8f6f2),
+    warning_border: rgb(0xe2dbcb),
+    close: rgb(0xb03035),
+};
+
+pub fn colors(theme: Theme) -> &'static Colors {
+    match theme {
+        Theme::Dark => &DARK,
+        Theme::Light => &LIGHT,
+    }
+}
+
+pub fn register_fonts() {
+    let mut fonts = FONT_CONTEXT.lock();
+    for font in [
+        include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf").as_slice(),
+        include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf").as_slice(),
+        include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf").as_slice(),
+    ] {
+        fonts.collection.register_fonts(font.to_vec().into(), None);
+    }
+}
+
+/// What all of the window inherits.
+pub fn window(c: &'static Colors) -> Style {
+    Style::new()
+        .background(c.window)
+        .color(c.text)
+        .font_family(INTERFACE.to_owned())
+        .font_size(13.0)
+        .selectable(false)
+        .class(LabelClass, |s| s.focus_none())
+        .class(PlaceholderTextClass, |s| s.color(c.subtle))
+        .class(ScrollClass, |s| s.scrollbar_width(6.0))
+        .class(ScrollTrackClass, |s| s.background(Color::TRANSPARENT))
+        .class(ScrollHandleClass, |s| s.background(c.scrollbar).border_radius(3.0))
+}
+
+pub fn pane(c: &Colors, fill: Color) -> Style {
+    Style::new().background(fill).border(1.0).border_color(c.ring).border_radius(12.0).min_width(0.0).min_height(0.0)
+}
+
+/// Floats above the panes.
+pub fn raised(c: &Colors) -> Style {
+    let shadow = BoxShadow::new().color(c.shadow).blur_radius(20.0).spread(-6.0).top_offset(6.0).bottom_offset(-6.0);
+    Style::new()
+        .background(c.raised)
+        .border(1.0)
+        .border_color(c.border)
+        .border_radius(10.0)
+        .apply_box_shadows(vec![shadow])
+}
+
+pub fn input(c: &Colors) -> Style {
+    let focus = c.focus;
+    Style::new()
+        .height(28.0)
+        .padding_horiz(8.0)
+        .items_center()
+        .background(c.window)
+        .border(1.0)
+        .border_color(c.border)
+        .border_radius(7.0)
+        .cursor_color(c.text)
+        .set(floem::style::SelectionColor, floem::peniko::Brush::Solid(c.selection))
+        .focus(move |s| s.border_color(focus))
+}
+
+/// Shows where the keyboard is once it is used to get around.
+pub fn focus_ring(c: &Colors) -> Style {
+    let color = c.focus;
+    Style::new().focus_visible(move |s| s.outline(2.0).outline_color(color))
+}
+
+/// A square or a row that can be pressed.
+fn pressable(c: &Colors) -> Style {
+    let (hover, pressed) = (c.hover, c.selected);
+    Style::new()
+        .items_center()
+        .flex_shrink(0.0)
+        .hover(move |s| s.background(hover))
+        .active(move |s| s.background(pressed))
+        .apply(focus_ring(c))
+}
+
+pub fn semibold() -> Style {
+    Style::new().font_weight(FontWeight::SEMI_BOLD)
+}
+
+/// Text that gives way when there is no room for it.
+pub fn shortened() -> Style {
+    Style::new().min_width(0.0).text_ellipsis()
+}
+
+pub mod icons {
+    macro_rules! icons {
+        ($($name:ident $file:literal)*) => {
+            $(pub const $name: &str = include_str!(concat!("../assets/icons/", $file, ".svg"));)*
+        };
+    }
+    icons! {
+        CLOSE "x"
+        DOWN "chevron-down"
+        FILE "file"
+        FOLDER "folder"
+        FOLDER_ADD "folder-plus"
+        FOLDER_OPEN "folder-open"
+        LINK "link"
+        MAXIMIZE "square"
+        MINIMIZE "minus"
+        MOON "moon"
+        REFRESH "refresh-cw"
+        RESTORE "copy"
+        RIGHT "chevron-right"
+        SIDEBAR "panel-left"
+        SUN "sun"
+        UP "chevron-up"
+        WARNING "warning"
+    }
+}
+
+/// An icon in a square of this size, in the color of the text around it unless
+/// `color` says otherwise.
+pub fn icon(
+    app: App,
+    svg: impl Fn() -> &'static str + 'static,
+    size: f64,
+    color: impl Fn(&Colors) -> Color + 'static,
+) -> impl IntoView {
+    Svg::new(svg).style(move |s| {
+        // The picture itself is 24 wide, and a list would scroll to all of it.
+        let s = s.size(size, size).flex_shrink(0.0).overflow_x(Overflow::Hidden).overflow_y(Overflow::Hidden);
+        s.color(color(app.colors()))
+    })
+}
+
+pub fn tip<T: Into<String>>(
+    app: App,
+    view: impl IntoView + 'static,
+    text: impl Fn() -> T + 'static,
+) -> floem::views::Tooltip {
+    Tooltip::new(view, move || {
+        Label::new(text().into()).style(move |s| {
+            let c = app.colors();
+            s.background(c.tooltip)
+                .color(c.on_tooltip)
+                .font_family(INTERFACE.to_owned())
+                .font_size(12.0)
+                .font_weight(FontWeight::MEDIUM)
+                .padding_horiz(8.0)
+                .padding_vert(5.0)
+                .border_radius(7.0)
+        })
+    })
+}
+
+/// A quiet square with an icon. `name` is its tooltip, and what a screen
+/// reader says. The keyboard stays where it was, unless `action` moves it.
+pub fn icon_button<T: Into<String>>(
+    app: App,
+    svg: impl Fn() -> &'static str + 'static,
+    name: impl Fn() -> T + Copy + 'static,
+    action: impl Fn() + 'static,
+) -> impl IntoView {
+    let button = Button::new()
+        .children(icon(app, svg, 16.0, |c| c.muted))
+        .on_click(move |_| {
+            app.return_keyboard();
+            action();
+        })
+        .semantics(move |node| node.set_label(name().into()))
+        .style(move |s| s.apply(pressable(app.colors())).size(28.0, 28.0).justify_center().border_radius(7.0));
+    tip(app, button, name).style(|s| s.flex_shrink(0.0))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Weight {
+    /// The one that most people want.
+    Primary,
+    Plain,
+    /// One in a bar.
+    Quiet,
+}
+
+pub fn button(app: App, label: &'static str, weight: Weight, action: impl Fn() + 'static) -> Button {
+    Button::new().children(label).on_click(move |_| action()).style(move |s| {
+        let c = app.colors();
+        let s = s
+            .apply(pressable(c))
+            .height(28.0)
+            .padding_horiz(10.0)
+            .justify_center()
+            .border_radius(7.0)
+            .font_size(12.5)
+            .font_weight(FontWeight::MEDIUM);
+        match weight {
+            Weight::Primary => s
+                .background(c.primary)
+                .color(Color::WHITE)
+                .hover(|s| s.background(c.primary_hover))
+                .active(|s| s.background(c.primary_hover)),
+            Weight::Plain => s.background(c.raised).border(1.0).border_color(c.strong_border.with_alpha(0.55)),
+            Weight::Quiet => s,
+        }
+    })
+}
+
+/// A row that does something, over the whole width of what it is in.
+pub fn row_button(app: App, height: f64, action: impl Fn() + 'static) -> Button {
+    Button::new().on_click(move |_| action()).style(move |s| {
+        let c = app.colors();
+        s.apply(pressable(c)).width_full().height(height).padding_horiz(8.0).gap(8.0).border_radius(7.0)
+    })
+}

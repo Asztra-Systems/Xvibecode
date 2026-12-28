@@ -12,7 +12,7 @@ You need [Rust](https://rustup.rs) and, on Windows, the C++ build tools from Vis
 cargo run --release -- path/to/frontend path/to/backend
 ```
 
-Every argument is a folder to open. Without one, choose **Open Folder** in the window. The program is `target/release/xvibecode.exe`.
+Every argument is a folder to open. Without one, choose **Open folder** in the window. The program is `target/release/xvibecode.exe`.
 
 Before you send a change:
 
@@ -36,3 +36,5 @@ The goal is a fast file explorer, a text editor and ordinary local terminals. Br
 ## License
 
 [Apache License 2.0](LICENSE)
+
+The program contains the [IBM Plex Sans](https://github.com/IBM/plex) typeface under the [SIL Open Font License 1.1](assets/fonts/LICENSE-IBM-Plex.txt) and icons from [Lucide](https://lucide.dev) under the [ISC License](assets/icons/LICENSE-Lucide.txt).

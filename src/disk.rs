@@ -39,6 +39,23 @@ impl Contents {
         }
         bytes
     }
+
+    /// The encoding and the first line ending, in a few words.
+    pub fn format(&self) -> String {
+        let bom = if self.bom { " with BOM" } else { "" };
+        let mut before = 0;
+        let end = self.text.iter_chunks(..).find_map(|chunk| {
+            let end = chunk.find('\n').map(|at| before + at);
+            before += chunk.len();
+            end
+        });
+        let ending = match end {
+            Some(end) if end > 0 && self.text.byte_at(end - 1) == b'\r' => " · CRLF",
+            Some(_) => " · LF",
+            None => "",
+        };
+        format!("UTF-8{bom}{ending}")
+    }
 }
 
 /// Why a file could not be read or saved.

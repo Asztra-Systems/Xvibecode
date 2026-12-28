@@ -5,17 +5,21 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use floem::ViewId;
+use floem::kurbo::Size;
 use floem::prelude::*;
 use floem::settle::PendingWork;
-use floem::style::DesignSystem;
 use floem::window::Theme;
-use floem::{FileDialog, ViewId};
+use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
+use rfd::FileDialog;
 
 use crate::disk::{self, Trouble};
 use crate::editor::OpenFile;
 use crate::explorer::Tree;
 use crate::find::Find;
+use crate::frame::Menu;
 use crate::prefs::Prefs;
+use crate::theme::{self, Colors};
 
 /// Names a root or a file for as long as the window has it. A folder that is
 /// removed and added again gets another one.
@@ -68,6 +72,21 @@ pub struct Question {
     pub files: Vec<Rc<OpenFile>>,
 }
 
+/// This window, for a dialog that belongs to it.
+struct Owner<'a>(WindowHandle<'a>);
+
+impl HasWindowHandle for Owner<'_> {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Ok(self.0)
+    }
+}
+
+impl HasDisplayHandle for Owner<'_> {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Err(HandleError::NotSupported)
+    }
+}
+
 /// All of it is signals, so it is handed around by copying.
 #[derive(Clone, Copy)]
 pub struct App {
@@ -86,7 +105,9 @@ pub struct App {
     /// A root whose trust is asked about again.
     pub asking: RwSignal<Option<Id>>,
     pub question: RwSignal<Option<Question>>,
+    pub menu: RwSignal<Option<Menu>>,
     pub sidebar: RwSignal<bool>,
+    pub maximized: RwSignal<bool>,
     /// What had the keyboard last, to give it back.
     pub keyboard: RwSignal<Option<ViewId>>,
 }
@@ -109,7 +130,9 @@ impl App {
             notice: RwSignal::new(None),
             asking: RwSignal::new(None),
             question: RwSignal::new(None),
+            menu: RwSignal::new(None),
             sidebar: RwSignal::new(true),
+            maximized: RwSignal::new(false),
             keyboard: RwSignal::new(None),
         };
         app.find.follow(app);
@@ -122,14 +145,44 @@ impl App {
         }
     }
 
+    pub fn open_menu(self, menu: Menu) {
+        self.menu.set(Some(menu));
+    }
+
+    pub fn close_menu(self) {
+        self.menu.set(None);
+        self.return_keyboard();
+    }
+
+    pub fn window_size(self) -> Size {
+        self.window.root_view().map(|view| view.visual_rect().size()).unwrap_or_default()
+    }
+
+    /// Show one of the system's dialogs in front of this window, which waits for
+    /// it. `ask` blocks its thread until there is an answer.
+    fn ask_system(
+        self,
+        dialog: FileDialog,
+        ask: impl FnOnce(FileDialog) -> Option<PathBuf> + Send + 'static,
+        chosen: impl FnOnce(PathBuf) + 'static,
+    ) {
+        let owned = self.window.with_window_handle(|window| dialog.clone().set_parent(&Owner(window)));
+        let dialog = owned.unwrap_or(dialog);
+        background(
+            self.scope,
+            move || ask(dialog),
+            |path| {
+                if let Some(path) = path {
+                    chosen(path);
+                }
+            },
+        );
+    }
+
     // Theme
 
-    /// The colors of the whole window. Floem's own views get the same.
-    pub fn colors(self) -> DesignSystem {
-        match self.theme.get() {
-            Theme::Dark => DesignSystem::dark(),
-            Theme::Light => DesignSystem::light(),
-        }
+    pub fn colors(self) -> &'static Colors {
+        theme::colors(self.theme.get())
     }
 
     pub fn switch_theme(self) {
@@ -148,12 +201,28 @@ impl App {
         self.roots.with(|roots| roots.iter().find(|root| root.id == id).cloned())
     }
 
+    pub fn has_roots(self) -> bool {
+        self.roots.with(|roots| !roots.is_empty())
+    }
+
     pub fn choose_folder(self) {
-        FileDialog::new().select_directories().title("Open Folder").open(move |chosen| {
-            if let Some(chosen) = chosen {
-                self.open_folders(chosen.paths().to_vec());
-            }
-        });
+        let dialog = FileDialog::new().set_title("Open Folder");
+        self.ask_system(dialog, FileDialog::pick_folder, move |path| self.open_folders(vec![path]));
+    }
+
+    pub fn go_to_root(self, path: PathBuf) {
+        self.sidebar.set(true);
+        self.tree.go_to(path);
+        self.tree.focus();
+    }
+
+    /// Showing the folders goes to them, and hiding them to the file.
+    pub fn toggle_sidebar(self) {
+        self.sidebar.update(|shown| *shown = !*shown);
+        match self.active_file_untracked() {
+            Some(file) if !self.sidebar.get_untracked() => file.focus(),
+            _ => self.tree.focus(),
+        }
     }
 
     /// Open folders in this order, beside those that are open.
@@ -181,9 +250,7 @@ impl App {
     fn add_root(self, path: PathBuf, trust: Option<bool>) {
         let roots = self.roots.get_untracked();
         if roots.iter().any(|root| root.path == path) {
-            self.sidebar.set(true);
-            self.tree.go_to(path);
-            return self.tree.focus();
+            return self.go_to_root(path);
         }
         // A file has one root, whose trust counts for it.
         let overlapping = roots.iter().find(|root| root.path.starts_with(&path) || path.starts_with(&root.path));
@@ -319,12 +386,11 @@ impl App {
         let part = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
         let extension = path.extension().map(|_| format!(".{}", part(path.extension()))).unwrap_or_default();
         let dialog = FileDialog::new()
-            .title("Save a Copy")
+            .set_title("Save a Copy")
             // Otherwise it starts where it was used last, which may be in another project.
-            .force_starting_directory(path.parent().unwrap_or(&path))
-            .default_name(format!("{} copy{extension}", part(path.file_stem())));
-        dialog.save(move |chosen| {
-            let Some(target) = chosen.and_then(|chosen| chosen.paths().first().cloned()) else { return };
+            .set_directory(path.parent().unwrap_or(&path))
+            .set_file_name(format!("{} copy{extension}", part(path.file_stem())));
+        self.ask_system(dialog, FileDialog::save_file, move |target| {
             let path = target.clone();
             file.save_copy(target, move |result| match result {
                 Ok(()) => {

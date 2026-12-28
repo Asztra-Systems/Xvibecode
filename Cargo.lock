@@ -4608,6 +4608,8 @@ name = "xvibecode"
 version = "0.1.0"
 dependencies = [
  "floem",
+ "raw-window-handle",
+ "rfd",
  "tempfile",
  "windows-sys 0.61.2",
 ]

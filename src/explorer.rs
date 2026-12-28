@@ -11,16 +11,20 @@ use std::rc::Rc;
 use floem::ViewId;
 use floem::accesskit::Role;
 use floem::event::EventPropagation;
-use floem::menu::Menu;
+use floem::kurbo::Point;
 use floem::prelude::*;
+use floem::ui_events::pointer::PointerButton;
 
 use crate::app::{App, Closing, Id, Root, background};
 use crate::disk::{self, Entry, Kind};
-use crate::window::quiet;
+use crate::frame::Menu;
+use crate::theme::{self, Weight, button, icon, icon_button, icons, semibold, shortened};
 
-const ROW: f64 = 24.0;
-const CLOSED: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M4.5 2.5 8 6 4.5 9.5" fill="none" stroke="black" stroke-width="1.4"/></svg>"#;
-const OPEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.5 4.5 6 8 9.5 4.5" fill="none" stroke="black" stroke-width="1.4"/></svg>"#;
+const ROW: f64 = 28.0;
+/// How far a row starts to the right of the one it is in.
+const INDENT: f64 = 14.0;
+/// An arrow, and the space after it.
+const ARROW: f64 = 18.0;
 /// How many rows Page Up and Page Down go.
 const PAGE: usize = 15;
 
@@ -44,6 +48,7 @@ pub struct Tree {
     selected: RwSignal<Option<PathBuf>>,
     turn: RwSignal<u64>,
     view: RwSignal<Option<ViewId>>,
+    has_keyboard: RwSignal<bool>,
 }
 
 impl Tree {
@@ -53,6 +58,7 @@ impl Tree {
             selected: RwSignal::new(None),
             turn: RwSignal::new(0),
             view: RwSignal::new(None),
+            has_keyboard: RwSignal::new(false),
         }
     }
 
@@ -276,16 +282,26 @@ pub fn view(app: App) -> impl IntoView {
             let is_ours = key(app, &rows.get_untracked(), &pressed.event);
             if is_ours { EventPropagation::Stop } else { EventPropagation::Continue }
         })
-        .on_event_cont(listener::FocusGained, move |_, _| app.keyboard.set(Some(id)))
+        .on_event_cont(listener::FocusGained, move |_, _| {
+            app.keyboard.set(Some(id));
+            tree.has_keyboard.set(true);
+        })
+        .on_event_cont(listener::FocusLost, move |_, _| tree.has_keyboard.set(false))
         .accessible_role(Role::Tree)
         .accessible_label("Folders")
-        .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).keyboard_navigable());
-    let has_roots = move || app.roots.with(|roots| !roots.is_empty());
-    let add = Button::new()
-        .children(Label::new(move || if has_roots() { "Add Folder" } else { "Open Folder" }))
-        .on_click(move |_| app.choose_folder())
-        .style(|s| s.margin(6.0).padding_vert(3.0).flex_shrink(0.0));
-    Stack::vertical().children((add, list, trust_question(app))).style(|s| s.size_full().min_width(0.0))
+        .style(|s| {
+            s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(6.0).keyboard_navigable()
+        });
+    let header = Stack::horizontal()
+        .children((
+            Label::new("Folders").style(|s| s.apply(semibold()).flex_grow(1.0)),
+            icon_button(app, || icons::FOLDER_ADD, || "Add a folder", move || app.choose_folder()),
+            icon_button(app, || icons::REFRESH, || "Read again (F5)", move || app.look_again()),
+        ))
+        .style(|s| {
+            s.width_full().height(theme::STRIP).flex_shrink(0.0).items_center().padding_left(16.0).padding_right(6.0)
+        });
+    Stack::vertical().children((header, list, trust_question(app))).style(|s| s.size_full().min_width(0.0))
 }
 
 fn row_view(app: App, row: Row) -> impl IntoView {
@@ -294,72 +310,95 @@ fn row_view(app: App, row: Row) -> impl IntoView {
         Item::Entry(entry) => entry.name.clone(),
         Item::Note(_, text) => text.clone(),
     };
-    let is_folder = match &row.item {
-        Item::Root { .. } => true,
-        Item::Entry(entry) => entry.kind == Kind::Folder,
-        Item::Note(..) => false,
+    // The icon, and whether an arrow comes before it.
+    let sign = match &row.item {
+        Item::Root { .. } => Some((if row.is_open { icons::FOLDER_OPEN } else { icons::FOLDER }, true)),
+        Item::Entry(entry) => Some(match entry.kind {
+            Kind::Folder => (if row.is_open { icons::FOLDER_OPEN } else { icons::FOLDER }, true),
+            Kind::File => (icons::FILE, false),
+            Kind::Link => (icons::LINK, false),
+        }),
+        Item::Note(..) => None,
     };
+    let mut parts: Vec<Box<dyn View>> = Vec::new();
+    let has_arrow = sign.is_some_and(|(_, has_arrow)| has_arrow);
+    if has_arrow {
+        let arrow = if row.is_open { icons::DOWN } else { icons::RIGHT };
+        parts.push(icon(app, move || arrow, 14.0, |c| c.subtle).style(|s| s.margin_right(-2.0)).into_any());
+    }
+    if let Some((sign, _)) = sign {
+        parts.push(icon(app, move || sign, 16.0, |c| c.muted).into_any());
+    }
     let is_root = matches!(row.item, Item::Root { .. });
-    let is_quiet =
-        matches!(&row.item, Item::Note(..)) || matches!(&row.item, Item::Entry(entry) if entry.kind == Kind::Link);
-    let aside: Vec<Box<dyn View>> = match &row.item {
-        Item::Root { id, hint, .. } => vec![muted(hint.clone()).into_any(), trust_label(app, *id).into_any()],
-        Item::Entry(entry) if entry.kind == Kind::Link => vec![muted("link").into_any()],
-        _ => Vec::new(),
-    };
-    let (path, indent) = (row.path().cloned(), 8.0 + 14.0 * row.depth as f64);
-    let tip = path.as_deref().map(disk::shown).unwrap_or_else(|| name.clone());
-    let is_selected = Memo::new(move |_| path.is_some() && app.tree.selected.with(|selected| *selected == path));
+    let is_quiet = !is_root && !matches!(&row.item, Item::Entry(entry) if entry.kind != Kind::Link);
+    let label = Label::new(name.clone());
+    parts.push(label.style(move |s| s.apply(shortened()).apply_if(is_root, |s| s.apply(semibold()))).into_any());
+    match &row.item {
+        Item::Root { id, hint, .. } => {
+            parts.push(aside(app, hint.clone()).into_any());
+            parts.push(trust_label(app, *id).into_any());
+        }
+        Item::Entry(entry) if entry.kind == Kind::Link => parts.push(aside(app, "link").into_any()),
+        _ => {}
+    }
+    let indent = 4.0 + INDENT * row.depth as f64 + if has_arrow { 0.0 } else { ARROW };
+    let tip = row.path().map(|path| disk::shown(path)).unwrap_or_else(|| name.clone());
+    // The file in front is marked, and apart from it the row that the keys act on.
+    let (path, at) = (row.path().cloned(), row.path().cloned());
+    let is_front = Memo::new(move |_| path.is_some() && app.active_file().map(|file| file.path.clone()) == path);
+    let has_keys = Memo::new(move |_| {
+        app.tree.has_keyboard.get() && at.is_some() && app.tree.selected.with(|selected| *selected == at)
+    });
     let menu_of = if let Item::Root { id, .. } = row.item { Some(id) } else { None };
-    let line = Stack::horizontal()
-        .children((
-            Svg::new(match (is_folder, row.is_open) {
-                (true, true) => OPEN,
-                (true, false) => CLOSED,
-                (false, _) => "",
-            })
-            .style(|s| s.size(12.0, 12.0).flex_shrink(0.0).with_theme(|s, t| s.color(t.text()))),
-            Label::new(name.clone()).style(move |s| {
-                s.min_width(0.0).flex_shrink(1.0).text_ellipsis().focus_none().apply_if(is_root, |s| s.font_bold())
-            }),
-        ))
-        .children(aside)
+    let line = Stack::horizontal().children(parts);
+    let id = line.view_id();
+    let line = line
         .on_event_stop(listener::Click, move |_, _| choose(app, &row))
+        .on_event_cont(listener::PointerDown, move |_, press| {
+            let root = menu_of.filter(|_| press.button == Some(PointerButton::Secondary)).and_then(|id| app.root(id));
+            if let Some(root) = root {
+                let at = id.visual_rect_no_clip().origin() + press.state.logical_point().to_vec2();
+                app.open_menu(root_menu(app, &root, at));
+            }
+        })
         .accessible_role(Role::TreeItem)
         .semantics(move |node| {
             node.set_label(name.clone());
-            node.set_selected(is_selected.get());
+            node.set_selected(is_front.get());
         })
         .style(move |s| {
-            let s = s.height(ROW).width_full().padding_left(indent).padding_right(8.0).gap(4.0).items_center();
-            let s = s.theme_hover().selectable(false);
-            s.with_theme(move |s, t| {
-                s.apply_if(is_quiet, |s| s.color(quiet(t)))
-                    .apply_if(is_selected.get(), |s| s.background(t.primary().map(|color| color.with_alpha(0.25))))
-            })
+            let c = app.colors();
+            s.width_full()
+                .height(ROW)
+                .padding_left(indent)
+                .padding_right(8.0)
+                .gap(6.0)
+                .items_center()
+                .border(1.0)
+                .border_radius(7.0)
+                .border_color(if has_keys.get() { c.focus } else { Color::TRANSPARENT })
+                .color(if is_quiet { c.subtle } else { c.text })
+                .hover(|s| s.background(c.hover))
+                .apply_if(is_front.get(), |s| s.background(c.selected).hover(|s| s.background(c.selected)))
         });
-    let line = match menu_of.and_then(|id| app.root(id)) {
-        Some(root) => line.context_menu(move || root_menu(app, &root)).into_any(),
-        None => line.into_any(),
-    };
-    Tooltip::new(line, move || tip.clone()).style(|s| s.width_full())
+    theme::tip(app, line, move || tip.clone()).style(|s| s.width_full())
 }
 
-fn muted(text: impl Into<String>) -> impl IntoView {
-    Label::new(text.into())
-        .style(|s| s.min_width(0.0).text_ellipsis().font_size(12.0).focus_none().with_theme(|s, t| s.color(quiet(t))))
+/// A word beside a name.
+fn aside(app: App, text: impl Into<String>) -> impl IntoView {
+    Label::new(text.into()).style(move |s| s.apply(shortened()).font_size(12.0).color(app.colors().subtle))
 }
 
-fn root_menu(app: App, root: &Rc<Root>) -> Menu {
+fn root_menu(app: App, root: &Rc<Root>, at: Point) -> Menu {
     let (decided, refreshed, id) = (root.clone(), root.clone(), root.id);
     let is_trusted = root.trust.get_untracked() == Some(true);
-    Menu::new()
-        .item(if is_trusted { "Revoke Trust" } else { "Trust Folder" }, move |item| {
-            item.action(move || app.decide_trust(&decided, !is_trusted))
+    Menu::new(at)
+        .item(if is_trusted { "Revoke Trust" } else { "Trust Folder" }, "", move || {
+            app.decide_trust(&decided, !is_trusted);
         })
-        .item("Refresh", move |item| item.action(move || app.tree.refresh(&refreshed)))
-        .separator()
-        .item("Remove Folder from Window", move |item| item.action(move || _ = app.close(Closing::Root(id))))
+        .item("Refresh", "", move || app.tree.refresh(&refreshed))
+        .rule()
+        .item("Remove Folder from Window", "", move || _ = app.close(Closing::Root(id)))
 }
 
 fn trust_label(app: App, id: Id) -> impl IntoView {
@@ -367,10 +406,12 @@ fn trust_label(app: App, id: Id) -> impl IntoView {
     Label::new(move || if is_trusted() { "Trusted" } else { "Restricted" })
         .on_event_stop(listener::Click, move |_, _| app.asking.set(Some(id)))
         .style(move |s| {
-            let trusted = is_trusted();
-            s.margin_left(floem::unit::Auto).flex_shrink(0.0).font_size(12.0).focus_none().with_theme(move |s, t| {
-                s.color(if trusted { t.success() } else { quiet(t) }).hover(|s| s.color(t.text()))
-            })
+            let c = app.colors();
+            s.margin_left(floem::unit::Auto)
+                .flex_shrink(0.0)
+                .font_size(11.0)
+                .color(if is_trusted() { c.good } else { c.subtle })
+                .hover(|s| s.color(c.text))
         })
 }
 
@@ -387,31 +428,32 @@ fn trust_question(app: App) -> impl IntoView {
         let hint = paths.iter().zip(disk::hints(&paths)).find(|(path, _)| **path == root.path).map(|(_, hint)| hint);
         let hint = hint.filter(|hint| !hint.is_empty()).map(|hint| format!(" in {hint}")).unwrap_or_default();
         let state = if is_trusted { "trusted" } else { "restricted" };
-        let decide = |label: &'static str, trusted: bool| {
+        let decide = |label: &'static str, weight: Weight, trusted: bool| {
             let root = root.clone();
-            Button::new()
-                .children(label)
-                .on_click(move |_| app.decide_trust(&root, trusted))
-                .style(|s| s.padding_vert(3.0))
+            // Both fit beside each other in an explorer of the usual width.
+            button(app, label, weight, move || app.decide_trust(&root, trusted)).style(|s| s.padding_horiz(8.0))
         };
         let buttons = if is_trusted {
-            (decide("Revoke Trust", false), decide("Keep Trusted", true))
+            (decide("Revoke Trust", Weight::Plain, false), decide("Keep Trusted", Weight::Quiet, true))
         } else {
-            (decide("Trust Folder", true), decide("Keep Restricted", false))
+            (decide("Trust Folder", Weight::Primary, true), decide("Keep Restricted", Weight::Quiet, false))
         };
         Stack::vertical()
             .children((
-                Label::new(format!("{}{hint} is {state}.", disk::name(&root.path))).style(|s| s.font_bold().text_wrap()),
+                Label::new(format!("{}{hint} is {state}.", disk::name(&root.path)))
+                    .style(|s| s.apply(semibold()).text_wrap()),
                 Label::new("You can browse and edit it either way. Only trusted folders may start programs such as a terminal or Git.")
-                    .style(|s| s.font_size(12.0).text_wrap()),
+                    .style(move |s| s.font_size(12.0).line_height(1.4).color(app.colors().muted).text_wrap()),
                 Stack::horizontal().children(buttons).style(|s| s.gap(6.0).flex_wrap(floem::taffy::FlexWrap::Wrap)),
             ))
-            .style(|s| {
+            .style(move |s| {
                 s.width_full()
-                    .gap(6.0)
-                    .padding(10.0)
+                    .gap(8.0)
+                    .padding_vert(12.0)
+                    .padding_left(16.0)
+                    .padding_right(8.0)
                     .border_top(1.0)
-                    .with_theme(|s, t| s.background(t.bg_elevated()).border_color(t.border()))
+                    .border_color(app.colors().ring)
             })
     };
     Stack::new()

@@ -560,3 +560,50 @@ fn find_goes_around() {
     test.write("2");
     assert_eq!(text(&file), "one Two\ntwo three\n2\n");
 }
+
+#[test]
+fn a_menu_is_used_from_the_keyboard_and_gives_it_back() {
+    let mut test = Test::new();
+    let file = test.file("left/app", "src/main.rs");
+    let is_open = |test: &Test| test.app.menu.with_untracked(Option::is_some);
+    test.window.click(70.0, 23.0);
+    test.settle();
+    assert!(is_open(&test), "the name in the title bar opens the folders");
+    test.write("x");
+    assert!(!unsaved(&file), "what is typed at the menu stays out of the file");
+    test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    assert!(!is_open(&test));
+    test.write("x");
+    assert!(unsaved(&file));
+
+    // The second folder: Enter goes to it in the tree.
+    test.window.click(70.0, 23.0);
+    test.settle();
+    test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
+    test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    assert!(!is_open(&test));
+    test.key(Key::Named(NamedKey::ArrowLeft), Modifiers::default());
+    let open = test.app.tree.open_folders();
+    assert!(open.contains(&test.root("left/app").path) && !open.contains(&test.root("right/app").path));
+}
+
+#[test]
+fn a_press_on_the_frame_leaves_the_keyboard_in_the_file() {
+    let mut test = Test::new();
+    let file = test.file("left/app", "src/main.rs");
+    for (x, y) in [(400.0, 23.0), (400.0, 690.0)] {
+        test.window.click(x, y);
+        test.settle();
+        test.write("x");
+    }
+    assert!(text(&file).starts_with("xx// left"));
+}
+
+#[test]
+fn the_status_names_how_a_file_is_written() {
+    let mut test = Test::new();
+    fs::write(test.path("left/app/marked.txt"), "\u{feff}one\r\ntwo\r\n").unwrap();
+    assert_eq!(test.file("left/app", "src/main.rs").format(), "UTF-8 · LF");
+    assert_eq!(test.file("left/app", "notes é ✓.txt").format(), "UTF-8 · CRLF");
+    assert_eq!(test.file("left/app", "marked.txt").format(), "UTF-8 with BOM · CRLF");
+}

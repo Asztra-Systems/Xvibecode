@@ -21,6 +21,7 @@ use floem::views::editor::text_document::TextDocument;
 
 use crate::app::{App, Id, background, next_id};
 use crate::disk::{self, Contents, Trouble};
+use crate::theme;
 
 /// Typing after such a pause is undone by itself.
 const PAUSE: Duration = Duration::from_secs(1);
@@ -92,6 +93,12 @@ impl OpenFile {
                 file.compare();
             }
         });
+    }
+
+    /// How the text is written to disk.
+    pub fn format(&self) -> String {
+        self.revision.track();
+        Contents { text: self.text(), bom: self.disk.borrow().bom }.format()
     }
 
     fn document(&self) -> Rc<TextDocument> {
@@ -343,21 +350,18 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
         keys.handle_keypress(editor, &pressed)
     });
     let mut styling = SimpleStyling::builder();
-    styling
-        .font_family(FamilyOwned::parse_list("Cascadia Mono, Consolas, monospace").collect())
-        .font_size(14)
-        .line_height(1.45);
+    styling.font_family(FamilyOwned::parse_list(theme::CODE).collect()).font_size(13).line_height(20.0 / 13.0);
     let editor = editor.use_doc(file.document()).styling(styling.build()).editor_style(move |s| {
-        let colors = app.colors();
-        s.gutter_accent_color(colors.text())
-            .gutter_dim_color(colors.text_muted())
+        let c = app.colors();
+        s.gutter_accent_color(c.text)
+            .gutter_dim_color(c.subtle)
             .gutter_left_padding(12.0)
             .gutter_right_padding(16.0)
-            .gutter_current_color(colors.bg_elevated())
-            .current_line_color(colors.bg_elevated())
-            .cursor_color(colors.text())
-            .selection_color(colors.primary().with_alpha(0.35))
-            .preedit_underline_color(colors.text())
+            .gutter_current_color(c.current_line)
+            .current_line_color(c.current_line)
+            .cursor_color(c.text)
+            .selection_color(c.selection)
+            .preedit_underline_color(c.text)
             .wrap_method(WrapMethod::None)
             .scroll_beyond_last_line(true)
             .smart_tab(true)
@@ -367,7 +371,7 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     editor
         .on_event_cont(listener::FocusGained, move |_, _| app.keyboard.set(focused.get_untracked()))
         .accessible_label(disk::name(&file.path))
-        .style(move |s| s.size_full().color(app.colors().text()))
+        .style(move |s| s.size_full().color(app.colors().text))
 }
 
 #[cfg(test)]

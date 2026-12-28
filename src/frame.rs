@@ -1,0 +1,289 @@
+//! What is around the panes: the title bar, the edges, the status line and the
+//! menus. The system draws none of it, but still moves and sizes the window.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use floem::ViewId;
+use floem::accesskit::Role;
+use floem::event::EventPropagation;
+use floem::kurbo::{Point, Size};
+use floem::prelude::*;
+use floem::style::FocusScope;
+use floem::views::{DragResizeWindowArea, DragWindowArea};
+use floem::window::ResizeDirection;
+
+use crate::app::App;
+use crate::disk;
+use crate::theme::{self, icon, icon_button, icons, row_button, semibold, shortened};
+
+pub fn title_bar(app: App) -> impl IntoView {
+    let is_dark = move || app.theme.get() == floem::window::Theme::Dark;
+    let sidebar = move || if app.sidebar.get() { "Hide the folders (Ctrl+B)" } else { "Show the folders (Ctrl+B)" };
+    let sidebar = icon_button(app, || icons::SIDEBAR, sidebar, move || app.toggle_sidebar());
+    let controls = Stack::horizontal()
+        .children((
+            Stack::new().children(sidebar).style(move |s| s.apply_if(!app.has_roots(), |s| s.hide())),
+            icon_button(
+                app,
+                move || if is_dark() { icons::SUN } else { icons::MOON },
+                move || if is_dark() { "Switch to light" } else { "Switch to dark" },
+                move || app.switch_theme(),
+            ),
+        ))
+        .style(|s| s.gap(4.0).margin_right(8.0).flex_shrink(0.0));
+    let is_large = app.maximized;
+    let captions = Stack::horizontal()
+        .children((
+            caption(app, || icons::MINIMIZE, || "Minimize", |window| window.set_minimized(true)),
+            caption(
+                app,
+                move || if is_large.get() { icons::RESTORE } else { icons::MAXIMIZE },
+                move || if is_large.get() { "Restore" } else { "Maximize" },
+                |window| window.toggle_maximized(),
+            ),
+            caption(app, || icons::CLOSE, || CLOSE, |window| window.request_close()),
+        ))
+        .style(|s| s.height_full().flex_shrink(0.0));
+    // Empty, so that a press on a control never starts to move the window.
+    let handle = DragWindowArea::new().style(|s| s.height_full().flex_grow(1.0).flex_basis(0.0).min_width(24.0));
+    Stack::horizontal()
+        .children((workspace(app), handle, controls, captions))
+        .style(|s| s.width_full().height(theme::TITLE_BAR).flex_shrink(0.0).items_center().padding_left(theme::GAP))
+}
+
+const CLOSE: &str = "Close";
+
+/// One of the three buttons every window has. As usual the Tab key skips them.
+fn caption(
+    app: App,
+    svg: impl Fn() -> &'static str + 'static,
+    name: impl Fn() -> &'static str + Copy + 'static,
+    action: impl Fn(Window) + 'static,
+) -> impl IntoView {
+    let hovered = RwSignal::new(false);
+    let is_red = move || hovered.get() && name() == CLOSE;
+    Stack::new()
+        .children(icon(app, svg, 15.0, move |c| if is_red() { Color::WHITE } else { c.muted }))
+        .on_event_stop(listener::Click, move |_, _| action(Window::current()))
+        .on_event_cont(listener::PointerEnter, move |_, _| hovered.set(true))
+        .on_event_cont(listener::PointerLeave, move |_, _| hovered.set(false))
+        .accessible_role(Role::Button)
+        .semantics(move |node| node.set_label(name()))
+        .style(move |s| {
+            let c = app.colors();
+            let s = s.width(46.0).height_full().items_center().justify_center();
+            s.hover(|s| s.background(if is_red() { c.close } else { c.hover }))
+        })
+}
+
+/// The folders in the window, with a menu to go to one or to add another.
+fn workspace(app: App) -> impl IntoView {
+    let name = move || {
+        app.roots.with(|roots| match &roots[..] {
+            [] => "Xvibecode".into(),
+            [root] => disk::name(&root.path),
+            [first, others @ ..] => format!("{} + {} more", disk::name(&first.path), others.len()),
+        })
+    };
+    let paths =
+        move || app.roots.with(|roots| roots.iter().map(|root| disk::shown(&root.path)).collect::<Vec<_>>().join("\n"));
+    let choose = Button::new().children((
+        icon(app, || icons::FOLDER_OPEN, 15.0, |c| c.muted),
+        Label::new(name).style(|s| s.apply(semibold()).apply(shortened())),
+        icon(app, || icons::DOWN, 13.0, |c| c.subtle),
+    ));
+    let id = choose.view_id();
+    let choose = choose
+        .on_click(move |_| {
+            let below = id.visual_rect();
+            app.open_menu(folders_menu(app, Point::new(below.x0, below.y1 + 4.0)));
+        })
+        .accessible_label("Folders in this window")
+        .style(move |s| {
+            let c = app.colors();
+            s.height(30.0)
+                .min_width(0.0)
+                .gap(7.0)
+                .padding_horiz(8.0)
+                .items_center()
+                .border_radius(7.0)
+                .hover(|s| s.background(c.hover))
+                .apply(theme::focus_ring(c))
+        });
+    let choose =
+        theme::tip(app, choose, paths).style(move |s| s.min_width(0.0).apply_if(!app.has_roots(), |s| s.hide()));
+    let title = Label::new("Xvibecode")
+        .style(move |s| s.apply(semibold()).margin_left(8.0).apply_if(app.has_roots(), |s| s.hide()));
+    Stack::horizontal().children((choose, title)).style(|s| s.min_width(0.0).items_center())
+}
+
+fn folders_menu(app: App, at: Point) -> Menu {
+    let roots = app.roots.get_untracked();
+    let hints = disk::hints(&roots.iter().map(|root| root.path.clone()).collect::<Vec<_>>());
+    let menu = roots.into_iter().zip(hints).fold(Menu::new(at), |menu, (root, hint)| {
+        menu.item(disk::name(&root.path), hint, move || app.go_to_root(root.path.clone()))
+    });
+    menu.rule().item("Add Folder…", "", move || app.choose_folder())
+}
+
+/// The system leaves the sizing of a window without its frame to the window.
+pub fn edges(app: App) -> Vec<DragResizeWindowArea> {
+    use ResizeDirection::*;
+    let edge = |direction: ResizeDirection| {
+        let (north, south) =
+            (matches!(direction, North | NorthWest | NorthEast), matches!(direction, South | SouthWest | SouthEast));
+        let (west, east) =
+            (matches!(direction, West | NorthWest | SouthWest), matches!(direction, East | NorthEast | SouthEast));
+        let is_corner = (north || south) && (west || east);
+        let thick = if is_corner { 8.0 } else { 4.0 };
+        DragResizeWindowArea::new(direction).style(move |s| {
+            // An edge reaches from side to side, unless it is held to one.
+            s.absolute()
+                .apply_if(!south, |s| s.inset_top(0.0))
+                .apply_if(!north, |s| s.inset_bottom(0.0))
+                .apply_if(!east, |s| s.inset_left(0.0))
+                .apply_if(!west, |s| s.inset_right(0.0))
+                .apply_if(north || south, |s| s.height(thick))
+                .apply_if(west || east, |s| s.width(thick))
+                .apply_if(app.maximized.get(), |s| s.hide())
+        })
+    };
+    // The later ones are in front, so the corners come last.
+    [North, South, West, East, NorthWest, NorthEast, SouthWest, SouthEast].map(edge).into()
+}
+
+/// How the file in front is doing, and how it is written to disk.
+pub fn status(app: App) -> impl IntoView {
+    let state = move || match app.active_file() {
+        None => "",
+        Some(file) if file.trouble.with(Option::is_some) => "Not saved",
+        Some(file) if file.unsaved.get() => "Unsaved",
+        Some(_) => "Saved",
+    };
+    let format = move || app.active_file().map(|file| file.format()).unwrap_or_default();
+    Stack::horizontal()
+        .children((
+            Label::new(state).style(move |s| s.color(app.colors().subtle)),
+            Empty::new().style(|s| s.flex_grow(1.0)),
+            Label::new(format),
+            Label::new(concat!("Xvibecode ", env!("CARGO_PKG_VERSION"))),
+        ))
+        .style(move |s| {
+            s.width_full()
+                .height(theme::FOOTER)
+                .flex_shrink(0.0)
+                .gap(12.0)
+                .padding_horiz(14.0)
+                .items_center()
+                .font_size(12.0)
+                .color(app.colors().muted)
+        })
+}
+
+#[derive(Clone)]
+enum Line {
+    Item { label: String, note: String, action: Rc<dyn Fn()> },
+    Rule,
+}
+
+/// Things to choose from, in front of everything else.
+#[derive(Clone)]
+pub struct Menu {
+    at: Point,
+    lines: Vec<Line>,
+}
+
+impl Menu {
+    const WIDTH: f64 = 248.0;
+    const ROW: f64 = 28.0;
+    const RULE: f64 = 11.0;
+    const PADDING: f64 = 5.0;
+
+    pub fn new(at: Point) -> Self {
+        Self { at, lines: Vec::new() }
+    }
+
+    pub fn item(mut self, label: impl Into<String>, note: impl Into<String>, action: impl Fn() + 'static) -> Self {
+        self.lines.push(Line::Item { label: label.into(), note: note.into(), action: Rc::new(action) });
+        self
+    }
+
+    pub fn rule(mut self) -> Self {
+        self.lines.push(Line::Rule);
+        self
+    }
+
+    /// Where it is all in view.
+    fn place(&self, window: Size) -> Point {
+        let height = |line: &Line| if matches!(line, Line::Rule) { Self::RULE } else { Self::ROW };
+        let height = self.lines.iter().map(height).sum::<f64>() + 2.0 * Self::PADDING;
+        let fit = |at: f64, size: f64, room: f64| at.min(room - size - theme::GAP).max(theme::GAP);
+        Point::new(fit(self.at.x, Self::WIDTH, window.width), fit(self.at.y, height, window.height))
+    }
+}
+
+pub fn menu(app: App) -> impl IntoView {
+    Stack::new()
+        .children(move || app.menu.get().map(|menu| menu_panel(app, menu)).into_iter().collect::<Vec<_>>())
+        .on_event_stop(listener::PointerDown, move |_, _| app.close_menu())
+        .style(move |s| s.absolute().inset(0.0).z_index(5).apply_if(app.menu.with(Option::is_none), |s| s.hide()))
+}
+
+fn menu_panel(app: App, menu: Menu) -> impl IntoView {
+    let at = menu.place(app.window_size());
+    let (mut views, mut rows) = (Vec::new(), Vec::<ViewId>::new());
+    let current = Rc::new(Cell::new(0));
+    for line in menu.lines {
+        let Line::Item { label, note, action } = line else {
+            let rule = Empty::new().style(move |s| {
+                s.width_full().height(1.0).margin_vert((Menu::RULE - 1.0) / 2.0).background(app.colors().border)
+            });
+            views.push(rule.into_any());
+            continue;
+        };
+        let (index, focused) = (rows.len(), current.clone());
+        let choose = move || {
+            app.close_menu();
+            action();
+        };
+        let row = row_button(app, Menu::ROW, choose)
+            .children((
+                Label::new(label).style(|s| s.apply(shortened())),
+                Label::new(note).style(move |s| s.apply(shortened()).font_size(12.0).color(app.colors().subtle)),
+            ))
+            .on_event_cont(listener::FocusGained, move |_, _| focused.set(index))
+            .style(move |s| s.font_size(12.5).focus(|s| s.background(app.colors().selected)));
+        rows.push(row.view_id());
+        views.push(row.into_any());
+    }
+    let first = rows[0];
+    Timer::next_frame(move || first.request_focus());
+    let key = move |pressed: &KeyboardEvent| {
+        let to = match pressed.key {
+            Key::Named(NamedKey::Escape) => {
+                app.close_menu();
+                return EventPropagation::Stop;
+            }
+            Key::Named(NamedKey::ArrowDown) => current.get() + 1,
+            Key::Named(NamedKey::ArrowUp) => current.get() + rows.len() - 1,
+            _ => return EventPropagation::Continue,
+        };
+        rows[to % rows.len()].request_focus();
+        EventPropagation::Stop
+    };
+    Stack::vertical()
+        .children(views)
+        .on_event(listener::KeyDown, move |_, pressed| key(&pressed.event))
+        .on_event_stop(listener::PointerDown, |_, _| ())
+        .accessible_role(Role::Menu)
+        .style(move |s| {
+            s.apply(theme::raised(app.colors()))
+                .absolute()
+                .inset_left(at.x)
+                .inset_top(at.y)
+                .width(Menu::WIDTH)
+                .padding(Menu::PADDING)
+                .focus_scope(FocusScope::new().contain(true))
+        })
+}

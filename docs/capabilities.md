@@ -7,6 +7,7 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 | Several folders in one window, with trust for each | Yes | Automated tests and the real window |
 | Text editing, find in file, saving and light and dark themes | Yes | Automated tests and the real window |
 | Browsing folders with the mouse or keyboard | Yes | Automated tests and the real window |
+| A title bar of its own, with the folders, the theme and the usual window controls | Yes | The real window |
 | Creating, renaming, moving and searching files, drag-and-drop | Planned | |
 | Movable tabs and interactive terminals | Planned | |
 | Git and GitHub | Planned | |
@@ -23,21 +24,25 @@ Checked on December 27, 2026 with the release build on Windows 11 Home (build 26
 - A file was changed by another program while it had unsaved edits. Two attempts to save left the other version on disk, and the edits were saved to another file.
 - Closing a file, a folder and the window with unsaved changes. Cancelling kept everything, and saving wrote both files.
 
+- The window was moved, resized at its edges, minimized, maximized, restored and snapped, with the mouse and with **Windows+Left**. A press on the title bar or the bottom line left the keyboard in the file.
+- Open Folder and Save a Copy stayed in front when the main window was clicked, and it took the keyboard back afterwards.
+- Long names, several tabs and a window of 500 × 360, in dark and light. The tab in front stayed in view.
+
 The automated tests repeat most of this without a window. They also cover a file that changes during a save, a file that disappears, a damaged trust record, and permissions, which stay with a file when it is saved.
 
 ## Performance
 
-Release build on a laptop with an Intel Core i7-13620H, 16 GB of memory and an NVIDIA RTX 4050. Five launches after one that did not count, opening two folders.
+Release build on a laptop with an Intel Core i7-13620H, 16 GB of memory and an NVIDIA RTX 4050. Three rounds of five launches with two folders, each after one that did not count. The median is that of the middle round, the worst is that of all.
 
 | Measured | Median | Worst |
 | --- | --- | --- |
-| Start of the process to the window | 431 ms | 443 ms |
-| Start of the process to both folders shown | 650 ms | 663 ms |
-| Start of the process to the first key answered | 685 ms | 698 ms |
-| The same with 5,000 files in one folder | 678 ms | 690 ms |
-| Opening a folder of 5,000 files in the window | 19 ms | 22 ms |
+| Start of the process to the window | 452 ms | 466 ms |
+| Start of the process to both folders shown | 671 ms | 715 ms |
+| Start of the process to the first key answered | 705 ms | 750 ms |
+| The same with 5,000 files in one folder | 675 ms | 698 ms |
+| Opening a folder of 5,000 files in the window | 22 ms | 24 ms |
 
-A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time and about 310 MB of memory.
+A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time. Its working set was about 316 MB.
 
 ## Limitations
 
@@ -58,6 +63,9 @@ A closed folder with 20,000 files below it caused no additional reads. No other 
 **Window**
 
 - The open folders, tabs and window size are not remembered.
-- The folder and save dialogs are separate windows. A click on the main window can cover them.
+- Pointing at the maximize button does not offer the Windows 11 snap layouts, and a right click on the title bar opens no menu. Dragging to the top and **Windows+Left** do work.
+- The explorer is resized with the mouse only.
+- **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs. In a file, **Tab** and **Shift+Tab** both insert a tab.
+- All files have the same icon.
 
 **Untested**: input methods for Chinese, Japanese and Korean, other keyboard layouts, display scaling above 100 %, several monitors, screen readers, network drives, other versions of Windows, macOS and Linux.

@@ -7,6 +7,7 @@ use floem::prelude::*;
 use floem::views::editor::core::xi_rope::Rope;
 
 use crate::app::{App, background};
+use crate::theme::{self, icon_button, icons};
 
 /// Nobody goes through more matches than this one by one.
 const MOST: usize = 9_999;
@@ -158,26 +159,26 @@ pub fn view(app: App) -> impl IntoView {
             },
         )
         .accessible_label("Find")
-        .style(|s| s.width(240.0).padding_vert(2.0));
-    let button = |label: &'static str, name: &'static str| {
-        Button::new().children(label).accessible_label(name).style(|s| s.padding_vert(2.0).padding_horiz(8.0))
-    };
+        .style(move |s| s.apply(theme::input(app.colors())).width(240.0).flex_shrink(1.0).min_width(60.0));
     Stack::horizontal()
         .children((
             input,
-            Label::new(move || find.status(app)).style(|s| s.min_width(90.0)),
-            button("↑", "Previous match").on_click(move |_| find.step(app, false)),
-            button("↓", "Next match").on_click(move |_| find.step(app, true)),
-            button("×", "Close find").on_click(move |_| find.close(app)),
+            Label::new(move || find.status(app))
+                .style(move |s| s.apply(theme::shortened()).flex_grow(1.0).padding_left(6.0).color(app.colors().muted)),
+            icon_button(app, || icons::UP, || "Previous match (Shift+Enter)", move || find.step(app, false)),
+            icon_button(app, || icons::DOWN, || "Next match (Enter)", move || find.step(app, true)),
+            icon_button(app, || icons::CLOSE, || "Close (Esc)", move || find.close(app)),
         ))
         .style(move |s| {
             s.width_full()
+                .height(theme::STRIP)
                 .flex_shrink(0.0)
-                .gap(6.0)
-                .padding(5.0)
+                .gap(4.0)
+                .padding_left(12.0)
+                .padding_right(6.0)
                 .items_center()
                 .border_bottom(1.0)
-                .with_theme(|s, t| s.background(t.bg_elevated()).border_color(t.border()))
+                .border_color(app.colors().rule)
                 .apply_if(!find.is_open.get() || app.active.get().is_none(), |s| s.hide())
         })
 }

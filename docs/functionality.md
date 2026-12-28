@@ -2,9 +2,15 @@
 
 The first part describes what works today. What is [planned](#planned) comes after it. See [capabilities and limitations](capabilities.md) for how each part was checked.
 
+## The window
+
+The explorer is on the left and the file on the right. The title bar has the open folders at its left. Click them for a menu that goes to a folder in the explorer or adds another one. The buttons at its right hide the explorer and switch the theme. Drag the title bar anywhere else to move the window, and double-click it to maximize or restore.
+
+The line at the bottom says whether the file in front is **Saved**, **Unsaved** or **Not saved**, which means that saving it failed or has to wait for a decision. Its right side shows the encoding and line endings.
+
 ## Work in several folders
 
-Choose **Open Folder**, or start Xvibecode with folders as arguments. **Add Folder** puts another one in the same window. Each gets a heading in the explorer. Where two have the same name, the heading and the tabs show as much of the path as tells them apart.
+Choose **Open folder**, or start Xvibecode with folders as arguments. The folder button with a plus above the explorer puts another one in the same window. Each gets a heading in the explorer. Where two have the same name, the heading and the tabs show as much of the path as tells them apart.
 
 Opening a folder that is already open selects it. A folder inside an open one, or around it, is declined with an explanation, because a file can only belong to one folder. To remove a folder from the window, right-click its heading. It stays on disk.
 
@@ -18,7 +24,9 @@ Trusting one folder leaves the others alone. To change your mind, click **Truste
 
 A folder is read when you open it, and never what is below it. Folders come first. Files that start with a dot are shown and Git's own `.git` folder is not. Links and junctions are shown but not followed. If a folder cannot be read, the reason appears under it.
 
-Drag the divider to resize the explorer. It is read again when you return to the window or press **F5**.
+Drag the grip between explorer and file to resize the explorer. It is read again when you return to the window, press **F5** or click the round arrows above it.
+
+A filled row is the file in front. An outline shows the row that the keys act on while the explorer has the keyboard. Point at a name to see the whole path.
 
 ## Edit and save
 
@@ -39,7 +47,7 @@ Closing a tab, a folder or the window with unsaved changes asks whether to **Sav
 
 ### Theme
 
-The half circle at the top right switches between light and dark. The keyboard, selection, scroll position and undo history stay where they were. Your choice is remembered. Until you make one, Xvibecode follows Windows.
+The sun or moon at the top right switches between light and dark. The keyboard, selection, scroll position and undo history stay where they were. Your choice is remembered. Until you make one, Xvibecode follows Windows.
 
 ## Keys
 
@@ -53,6 +61,7 @@ The half circle at the top right switches between light and dark. The keyboard, 
 | **Ctrl+W** or a middle click | Close the tab |
 | **Ctrl+B** | Show the explorer and go to it, or hide it and go to the file |
 | Arrows, **Home**, **End**, **Page Up**, **Page Down**, **Enter** | Move in the explorer, open and close folders, open a file |
+| **Up**, **Down**, **Enter**, **Esc** | Move in a menu, choose, close it |
 | **F5** | Read the open folders and the file in front again |
 
 # Planned
