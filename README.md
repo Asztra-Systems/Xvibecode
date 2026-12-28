@@ -2,9 +2,27 @@
 
 A lightweight desktop code editor for working in several folders with several terminals open. The first target is Windows 11, using Rust and [Floem](https://github.com/lapce/floem).
 
-**Project status** — Design stage. There is no executable or buildable application yet.
+**Project status**: early. You can open several folders, browse them, and edit and save text files. Terminals, a movable layout, search across folders and Git are planned.
 
-## The workflow
+## Build and run
+
+You need [Rust](https://rustup.rs) and, on Windows, the C++ build tools from Visual Studio. The right Rust version is chosen by `rust-toolchain.toml`. The first build takes a few minutes.
+
+```sh
+cargo run --release -- path/to/frontend path/to/backend
+```
+
+Every argument is a folder to open. Without one, choose **Open Folder** in the window. The program is `target/release/xvibecode.exe`.
+
+Before you send a change:
+
+```sh
+cargo fmt --check
+cargo check --locked --all-targets
+cargo test --locked
+```
+
+## Where it is going
 
 Open a frontend and a backend in one window. Run the dev server below the code, keep an interactive CLI beside it and move either terminal into a full-size tab without restarting the process. When you review a change, see which repository and branch it belongs to before you commit.
 
@@ -12,8 +30,8 @@ The goal is a fast file explorer, a text editor and ordinary local terminals. Br
 
 ## Documentation
 
-- [Functionality](docs/functionality.md) describes the intended workflow.
-- [Capabilities and limitations](docs/capabilities.md) records what has been implemented and verified.
+- [Functionality](docs/functionality.md) describes how it works today and what is planned.
+- [Capabilities and limitations](docs/capabilities.md) records what has been verified, and what has not.
 
 ## License
 

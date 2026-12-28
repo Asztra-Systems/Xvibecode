@@ -1,26 +1,77 @@
 # Functionality
 
-Xvibecode is in design. The examples below describe the intended first version. See [capabilities and limitations](capabilities.md) for what you can run today.
+The first part describes what works today. What is [planned](#planned) comes after it. See [capabilities and limitations](capabilities.md) for how each part was checked.
 
 ## Work in several folders
 
-Open a folder, then choose **Add Folder** to put another one in the same window. Each gets a heading in the explorer. If both contain `src/main.rs`, the tab and file picker show enough of each path to tell them apart. Removing a folder from the window leaves it on disk.
+Choose **Open Folder**, or start Xvibecode with folders as arguments. **Add Folder** puts another one in the same window. Each gets a heading in the explorer. Where two have the same name, the heading and the tabs show as much of the path as tells them apart.
 
-A new folder starts in restricted mode. You can browse, read and edit files. Opening a terminal or using Git in that folder requires a trust decision. Trusting one folder leaves the others alone. Trust controls what the editor starts. A running shell still has your operating system permissions.
+Opening a folder that is already open selects it. A folder inside an open one, or around it, is declined with an explanation, because a file can only belong to one folder. To remove a folder from the window, right-click its heading. It stays on disk.
 
-## Find and edit
+### Trust
 
-Use **Ctrl+P** to jump to a file across the open folders, **Ctrl+F** to find text in the current file and **Ctrl+Shift+F** to search all roots. Save with **Ctrl+S**. If another program has changed a file you are editing, keep both versions available until you choose what to do.
+A new folder is restricted. Choose **Trust Folder** or **Keep Restricted** below the explorer. Browsing, editing and saving work either way. The decision will matter for terminals and Git, which will only start in a trusted folder. Nothing in Xvibecode starts a program today.
+
+Trusting one folder leaves the others alone. To change your mind, click **Trusted** or **Restricted** beside the folder's name, or right-click the heading. Decisions are kept for your user in `%LOCALAPPDATA%\Xvibecode`, by the exact path. Nothing inside a folder can make it trusted, and a decision that cannot be read or written down counts as restricted.
+
+## Browse
+
+A folder is read when you open it, and never what is below it. Folders come first. Files that start with a dot are shown and Git's own `.git` folder is not. Links and junctions are shown but not followed. If a folder cannot be read, the reason appears under it.
+
+Drag the divider to resize the explorer. It is read again when you return to the window or press **F5**.
+
+## Edit and save
+
+Click a file to open it in a tab. Opening it again shows the same tab, with its undo history. A dot marks unsaved changes.
+
+Saving is always up to you. A save keeps the file's line endings, byte order mark and permissions. The new version is written beside the file and then takes its place. If you keep typing during a save, the later text stays unsaved.
+
+### When another program changes the file
+
+Xvibecode looks at the file in front when you save, return to the window, switch to its tab or press **F5**.
+
+- Without unsaved changes, the tab follows the file. You can undo that.
+- With unsaved changes, both versions are kept and a bar offers two ways on. **Reload** shows the version on disk. **Save a Copy…** writes yours to another file. Saving never overwrites a version you have not seen.
+- To keep your own version after all, choose **Reload**, undo it with **Ctrl+Z** and save.
+- If the file is gone, its text stays in the tab and you can save a copy.
+
+Closing a tab, a folder or the window with unsaved changes asks whether to **Save**, **Discard** or **Cancel**. If a file cannot be saved, everything stays open.
+
+### Theme
+
+The half circle at the top right switches between light and dark. The keyboard, selection, scroll position and undo history stay where they were. Your choice is remembered. Until you make one, Xvibecode follows Windows.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| **Ctrl+S** | Save the file in front |
+| **Ctrl+F** | Find in the file. **Enter** and **Shift+Enter** go to the next and previous match, **Esc** closes |
+| **Ctrl+Z**, **Ctrl+Y** or **Ctrl+Shift+Z** | Undo, redo |
+| **Ctrl+X**, **Ctrl+C**, **Ctrl+V**, **Ctrl+A** | Cut, copy, paste, select all |
+| **Ctrl+Tab**, **Ctrl+Shift+Tab** | Next and previous tab |
+| **Ctrl+W** or a middle click | Close the tab |
+| **Ctrl+B** | Show the explorer and go to it, or hide it and go to the file |
+| Arrows, **Home**, **End**, **Page Up**, **Page Down**, **Enter** | Move in the explorer, open and close folders, open a file |
+| **F5** | Read the open folders and the file in front again |
+
+# Planned
+
+None of this exists yet.
+
+## Find and arrange files
+
+Use **Ctrl+P** to jump to a file across the open folders and **Ctrl+Shift+F** to search all of them.
 
 Create, rename, copy, move and recycle files or folders from the explorer. Dropping a file from the desktop copies it into the highlighted folder. Dragging within a folder tree moves the item. A drag between roots defaults to a copy. A name collision leaves the existing file intact.
 
-## Arrange the window
+## Terminals and layout
 
 Files and terminals share a tab strip. Drop a tab on another group to join it, or on an edge to split the work area. Drag a divider to resize it. A terminal can sit below the editor, beside it or take the whole work area. Hiding or moving it leaves the shell running.
 
-Choose **Open Terminal Here** on a trusted folder to start a shell there. Each terminal has its own working directory and scrollback. Run any installed CLI directly. Closing the application ends its terminal sessions. Reopening a workspace never replays commands.
+Choose **Open Terminal Here** on a trusted folder to start a shell there. Each terminal has its own working directory and scrollback. A running shell has your operating system permissions. Run any installed CLI directly. Closing the application ends its terminal sessions. Reopening a workspace never replays commands.
 
-Switch between light and dark from the window. The editor, explorer and terminals change together without losing focus or selections. **Reopen Last Workspace** brings back the folders, saved files and layout.
+**Reopen Last Workspace** brings back the folders, saved files and layout.
 
 ## Review changes
 

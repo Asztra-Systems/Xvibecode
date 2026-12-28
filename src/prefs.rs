@@ -1,0 +1,149 @@
+//! What this user decided, kept in their own local folder and never in a
+//! project: the theme, and which folders are trusted.
+
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+
+use floem::window::Theme;
+
+const TRUSTED: &str = "trusted";
+const RESTRICTED: &str = "restricted";
+
+/// The two small files are read again for each question, since another window
+/// may have written them.
+#[derive(Clone)]
+pub struct Prefs {
+    /// Without one nothing is remembered. A folder that others can write to
+    /// would let them decide about trust.
+    folder: Option<PathBuf>,
+}
+
+impl Prefs {
+    pub fn of_this_user() -> Self {
+        let home = env::var_os("LOCALAPPDATA").or_else(|| env::var_os("HOME"));
+        Self { folder: home.map(|home| PathBuf::from(home).join("Xvibecode")) }
+    }
+
+    #[cfg(test)]
+    pub fn in_folder(folder: PathBuf) -> Self {
+        Self { folder: Some(folder) }
+    }
+
+    fn folder(&self) -> io::Result<&PathBuf> {
+        self.folder.as_ref().ok_or_else(|| io::Error::other("There is no folder for this user's settings."))
+    }
+
+    pub fn theme(&self) -> Option<Theme> {
+        match fs::read_to_string(self.folder().ok()?.join("theme.txt")).ok()?.trim() {
+            "dark" => Some(Theme::Dark),
+            "light" => Some(Theme::Light),
+            _ => None,
+        }
+    }
+
+    pub fn set_theme(&self, theme: Theme) -> io::Result<()> {
+        self.replace("theme.txt", if theme == Theme::Dark { "dark\n" } else { "light\n" })
+    }
+
+    /// The decision about exactly this resolved folder. None was made, or none
+    /// can be read, unless there is one.
+    pub fn trust(&self, root: &Path) -> Option<bool> {
+        let root = root.to_str()?;
+        let decision = |line: &str| match line.split_once(' ') {
+            Some((TRUSTED, path)) if path == root => Some(true),
+            Some((RESTRICTED, path)) if path == root => Some(false),
+            _ => None,
+        };
+        self.decisions().ok()?.lines().rev().find_map(decision)
+    }
+
+    /// Keep a decision, and those about every other folder.
+    pub fn set_trust(&self, root: &Path, trusted: bool) -> io::Result<()> {
+        let root = root.to_str().filter(|root| !root.contains('\n'));
+        let root = root.ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Its path cannot be written down."))?;
+        let mut all = String::new();
+        for line in self.decisions()?.lines() {
+            if line.split_once(' ').is_some_and(|(_, path)| path != root) {
+                all += &format!("{line}\n");
+            }
+        }
+        all += &format!("{} {root}\n", if trusted { TRUSTED } else { RESTRICTED });
+        self.replace("folders.txt", &all)
+    }
+
+    fn decisions(&self) -> io::Result<String> {
+        match fs::read(self.folder()?.join("folders.txt")) {
+            Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn replace(&self, name: &str, text: &str) -> io::Result<()> {
+        let folder = self.folder()?;
+        fs::create_dir_all(folder)?;
+        let draft = folder.join(format!("{name}.{}", std::process::id()));
+        fs::write(&draft, text)?;
+        fs::rename(draft, folder.join(name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decision_is_about_one_exact_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::in_folder(folder.path().join("new"));
+        let [left, right] = [r"C:\left\my app", r"C:\right\my app"].map(Path::new);
+        assert_eq!(prefs.trust(left), None);
+        prefs.set_trust(left, true).unwrap();
+        prefs.set_trust(right, false).unwrap();
+        assert_eq!((prefs.trust(left), prefs.trust(right)), (Some(true), Some(false)));
+        for near in [r"C:\left", r"C:\left\my app\src", r"C:\left\my", r"c:\left\my app"] {
+            assert_eq!(prefs.trust(Path::new(near)), None, "{near}");
+        }
+        prefs.set_trust(left, false).unwrap();
+        assert_eq!(prefs.trust(left), Some(false));
+        assert_eq!(fs::read_to_string(folder.path().join("new/folders.txt")).unwrap().lines().count(), 2);
+    }
+
+    #[test]
+    fn a_damaged_or_unreadable_record_grants_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::in_folder(folder.path().into());
+        let (file, root) = (folder.path().join("folders.txt"), Path::new("/app"));
+        for damaged in [&b"trusted"[..], b"/app", b"TRUSTED /app", b"trusted  /app", b"\xFF\0 trusted /app"] {
+            fs::write(&file, damaged).unwrap();
+            assert_eq!(prefs.trust(root), None, "{damaged:?}");
+        }
+        prefs.set_trust(root, true).unwrap();
+        assert_eq!(prefs.trust(root), Some(true), "a damaged record can be used again");
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert_eq!(prefs.trust(root), None);
+        assert!(prefs.set_trust(root, true).is_err());
+    }
+
+    #[test]
+    fn without_a_folder_nothing_is_trusted() {
+        let prefs = Prefs { folder: None };
+        assert!(prefs.set_trust(Path::new("/app"), true).is_err());
+        assert_eq!((prefs.trust(Path::new("/app")), prefs.theme()), (None, None));
+    }
+
+    #[test]
+    fn the_theme_is_remembered() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::in_folder(folder.path().into());
+        assert_eq!(prefs.theme(), None);
+        for theme in [Theme::Dark, Theme::Light] {
+            prefs.set_theme(theme).unwrap();
+            assert_eq!(prefs.theme(), Some(theme));
+        }
+        fs::write(folder.path().join("theme.txt"), "sepia").unwrap();
+        assert_eq!(prefs.theme(), None);
+    }
+}

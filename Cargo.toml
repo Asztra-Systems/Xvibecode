@@ -1,0 +1,32 @@
+[package]
+name = "xvibecode"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "Apache-2.0"
+description = "A small desktop editor for working in several folders at once."
+repository = "https://github.com/wntvyy/Xvibecode"
+publish = false
+
+[dependencies]
+# One pinned revision, the same as eXposition. The editor and undo behavior
+# this application relies on is checked against it.
+floem = { git = "https://github.com/lapce/floem", rev = "80b5d76166c93e3a486020848437409f23d5d038" }
+
+[target.'cfg(windows)'.dependencies]
+# Replaces a file and keeps its permissions, which the standard library cannot.
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "deny"
+
+# Text layout and rendering are slow without optimization.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
