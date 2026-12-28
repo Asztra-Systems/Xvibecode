@@ -1,0 +1,27 @@
+# Local instructions, assignments and working notes
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+AGENTS.local.md
+.xvc-dev/
+.claude/
+.agents/
+.codex/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+
+# Rust application builds and local test output
+target/
+test-results/
+*.log
+*.pdb
+
+# Editor and desktop state
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
