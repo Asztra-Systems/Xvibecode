@@ -10,6 +10,8 @@ use floem::views::editor::core::xi_rope::Rope;
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 /// The editor is slow with larger files, so they are declined.
 const LARGEST: u64 = 16 * 1024 * 1024;
+/// How many names a save tries for its draft.
+const DRAFTS: u32 = 100;
 
 /// The text of a file, and whether a byte order mark comes before it. Together
 /// they are every byte of the file, so they also tell one version of it from
@@ -123,15 +125,16 @@ fn check_unchanged(path: &Path, expected: &Contents) -> Result<(), Trouble> {
 }
 
 fn write_beside(path: &Path, new: &Contents, ready: impl Fn() -> Result<(), Trouble>) -> Result<(), Trouble> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let draft = path.with_file_name(format!(".{name}.{}.saving", std::process::id()));
+    // From here on the draft is ours. Without one there is nothing to clean up.
+    let (draft, mut file) = create_draft(path)?;
+    let mut is_replacing = false;
     let write = || {
-        let mut file = File::options().write(true).create(true).truncate(true).open(&draft)?;
         file.write_all(&new.bytes())?;
         file.sync_all()?;
         drop(file);
         ready()?;
-        if path.exists() {
+        is_replacing = path.exists();
+        if is_replacing {
             replace(path, &draft)?
         } else {
             fs::rename(&draft, path)?
@@ -140,10 +143,29 @@ fn write_beside(path: &Path, new: &Contents, ready: impl Fn() -> Result<(), Trou
     };
     let written = write();
     // Should Windows fail halfway, the draft is the only file there is.
-    if written.is_err() && path.exists() {
+    if written.is_err() && (!is_replacing || path.exists()) {
         let _ = fs::remove_file(&draft);
     }
     written
+}
+
+/// A new file beside `path`. A name that is taken, by a save that is under way
+/// or by anything else, is passed over and what has it stays as it is.
+fn create_draft(path: &Path) -> io::Result<(PathBuf, File)> {
+    for number in 0..DRAFTS {
+        let draft = draft_path(path, number);
+        match File::options().write(true).create_new(true).open(&draft) {
+            // Windows denies access where a folder has the name.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists || fs::symlink_metadata(&draft).is_ok() => {}
+            file => return Ok((draft, file?)),
+        }
+    }
+    Err(io::Error::new(ErrorKind::AlreadyExists, "Too many files from unfinished saves are beside it."))
+}
+
+fn draft_path(path: &Path, number: u32) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.{}-{number}.saving", std::process::id()))
 }
 
 /// Put the draft in the place of a file, which keeps its permissions, attributes
@@ -290,6 +312,83 @@ mod tests {
         assert_eq!(result, Err(Trouble::Changed));
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
         assert_eq!(names(folder.path()), ["a.rs"]);
+    }
+
+    #[test]
+    fn a_file_with_the_name_of_a_draft_is_neither_used_nor_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.rs");
+        fs::write(&path, "old").unwrap();
+        let old = load(&path).unwrap();
+        fs::write(draft_path(&path, 0), "someone else's").unwrap();
+        fs::create_dir(draft_path(&path, 1)).unwrap();
+        let before = names(folder.path());
+        let untouched = || {
+            assert_eq!(fs::read_to_string(draft_path(&path, 0)).unwrap(), "someone else's");
+            assert_eq!(names(folder.path()), before);
+        };
+
+        // Neither by a save that fails after it wrote its own draft, nor by one that works.
+        let refused = write_beside(&path, &contents("mine", false), || {
+            assert_eq!(fs::read_to_string(draft_path(&path, 2)).unwrap(), "mine");
+            Err(Trouble::Changed)
+        });
+        assert_eq!(refused, Err(Trouble::Changed));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        untouched();
+        save(&path, &contents("mine", false), &old).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+        untouched();
+    }
+
+    #[test]
+    fn a_save_without_a_free_name_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.rs");
+        fs::write(&path, "old").unwrap();
+        for number in 0..DRAFTS {
+            fs::write(draft_path(&path, number), number.to_string()).unwrap();
+        }
+        let result = save(&path, &contents("mine", false), &load(&path).unwrap());
+        assert!(matches!(result, Err(Trouble::Failed(_))));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        for number in 0..DRAFTS {
+            assert_eq!(fs::read_to_string(draft_path(&path, number)).unwrap(), number.to_string());
+        }
+        assert_eq!(names(folder.path()).len(), DRAFTS as usize + 1);
+    }
+
+    #[test]
+    fn two_saves_at_once_keep_to_their_own_drafts() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.rs");
+        fs::write(&path, "old").unwrap();
+        // While the first one has its draft, another one fails and a third one works.
+        write_beside(&path, &contents("first", false), || {
+            let second = write_beside(&path, &contents("second", false), || Err(Trouble::Changed));
+            assert_eq!(second, Err(Trouble::Changed));
+            assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+            write_beside(&path, &contents("third", false), || Ok(()))?;
+            assert_eq!(fs::read_to_string(&path).unwrap(), "third");
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first");
+        assert_eq!(names(folder.path()), ["a.rs"]);
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_no_draft_where_there_is_no_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.rs");
+        fs::write(&path, "old").unwrap();
+        let old = load(&path).unwrap();
+        let result = write_beside(&path, &contents("mine", false), || {
+            fs::remove_file(&path)?;
+            check_unchanged(&path, &old)
+        });
+        assert_eq!(result, Err(Trouble::Missing));
+        assert_eq!(names(folder.path()), [""; 0]);
     }
 
     #[test]

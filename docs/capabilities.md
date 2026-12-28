@@ -28,7 +28,7 @@ Checked on December 27, 2026 with the release build on Windows 11 Home (build 26
 - Open Folder and Save a Copy stayed in front when the main window was clicked, and it took the keyboard back afterwards.
 - Long names, several tabs and a window of 500 × 360, in dark and light. The tab in front stayed in view.
 
-The automated tests repeat most of this without a window. They also cover a file that changes during a save, a file that disappears, a damaged trust record, and permissions, which stay with a file when it is saved.
+The automated tests repeat most of this without a window. They also cover a file that changes during a save, two saves at once, another file with the name a save would use for its draft, a file that disappears, a damaged trust record, and permissions, which stay with a file when it is saved.
 
 ## Performance
 
@@ -52,7 +52,7 @@ A closed folder with 20,000 files below it caused no additional reads. No other 
 - Another program's change to a file or folder appears when you save, return to the window, switch tabs or press F5, not while you watch. Between the last look at the file and its replacement a change could be missed. That takes a moment.
 - Reloading a version with different line endings starts a new undo history.
 - A file with several hard links is separated from the others when it is saved. While it is being saved, its new text is in a second file with the permissions of the folder.
-- If the computer stops during a save, a file named `.name.number.saving` can stay behind. The original is intact.
+- If the computer stops during a save, a file with a name like `.name.1234-0.saving` can stay behind. The original is intact, and later saves leave that file alone.
 
 **Editing**
 
