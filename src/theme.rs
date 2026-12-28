@@ -13,6 +13,7 @@ use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::window::Theme;
 
 use crate::app::App;
+use crate::file_icons;
 
 pub const TITLE_BAR: f64 = 46.0;
 /// The header of the explorer and the row of tabs.
@@ -30,6 +31,7 @@ pub const TERMINAL: &str = "Cascadia Mono, Consolas, Segoe UI Symbol, monospace"
 /// Characters that take two places. That font has pictures as well, without color.
 pub const TERMINAL_WIDE: &str = "Segoe UI Emoji, Cascadia Mono, Consolas, Segoe UI Symbol, monospace";
 
+#[derive(Clone, Copy)]
 pub struct Colors {
     pub window: Color,
     pub explorer: Color,
@@ -58,6 +60,7 @@ pub struct Colors {
     pub focus: Color,
     pub primary: Color,
     pub primary_hover: Color,
+    pub on_primary: Color,
     /// The line under a tab, and a grip that is held.
     pub accent: Color,
     pub accent_text: Color,
@@ -129,7 +132,8 @@ const fn rgba(hex: u32, alpha: u8) -> Color {
     Color::from_rgba8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, alpha)
 }
 
-static DARK: Colors = Colors {
+/// The colors of the first look, Slate Blue. The others start from them.
+const DARK: Colors = Colors {
     window: rgb(0x141516),
     explorer: rgb(0x1b1c1f),
     editor: rgb(0x1f2022),
@@ -149,6 +153,7 @@ static DARK: Colors = Colors {
     focus: rgb(0x7199d6),
     primary: rgb(0x5974a0),
     primary_hover: rgb(0x536c95),
+    on_primary: Color::WHITE,
     accent: rgb(0x7f9fcf),
     accent_text: rgb(0xa4bde1),
     selection: rgb(0x2f4260),
@@ -179,7 +184,7 @@ static DARK: Colors = Colors {
     ],
 };
 
-static LIGHT: Colors = Colors {
+const LIGHT: Colors = Colors {
     window: rgb(0xe8e9ea),
     explorer: rgb(0xf4f4f5),
     editor: rgb(0xffffff),
@@ -199,6 +204,7 @@ static LIGHT: Colors = Colors {
     focus: rgb(0x3d6fc4),
     primary: rgb(0x46638f),
     primary_hover: rgb(0x3f5a83),
+    on_primary: Color::WHITE,
     accent: rgb(0x46638f),
     accent_text: rgb(0x3a5784),
     selection: rgb(0xcfdbec),
@@ -229,17 +235,102 @@ static LIGHT: Colors = Colors {
     ],
 };
 
-pub fn colors(theme: Theme) -> &'static Colors {
-    match theme {
-        Theme::Dark => &DARK,
-        Theme::Light => &LIGHT,
+/// The same with another accent: primary, the same under the pointer, what is on it,
+/// accent, its text, selection and focus.
+const fn accented(colors: Colors, hex: [u32; 7]) -> Colors {
+    let [primary, primary_hover, on_primary, accent, accent_text, selection, focus] = hex;
+    Colors {
+        primary: rgb(primary),
+        primary_hover: rgb(primary_hover),
+        on_primary: rgb(on_primary),
+        accent: rgb(accent),
+        accent_text: rgb(accent_text),
+        selection: rgb(selection),
+        focus: rgb(focus),
+        ..colors
     }
 }
 
-/// The same without what belongs to the window, for a thread.
-pub fn colors_of(is_dark: bool) -> &'static Colors {
-    if is_dark { &DARK } else { &LIGHT }
+const VIOLET_DARK: Colors = Colors {
+    window: rgb(0x101014),
+    explorer: rgb(0x18181f),
+    editor: rgb(0x1d1c24),
+    raised: rgb(0x26242f),
+    tooltip: rgb(0x3d394b),
+    text: rgb(0xe9e7f0),
+    muted: rgb(0xb0adbb),
+    subtle: rgb(0x9c98a8),
+    rule: rgb(0x25232d),
+    border: rgb(0x312e3c),
+    strong_border: rgb(0x787386),
+    hover: rgb(0x2d2939),
+    selected: rgb(0x353047),
+    scrollbar: rgba(0x9c98a8, 77),
+    ..accented(DARK, [0x9475eb, 0xa98cf5, 0x101014, 0xb99aff, 0xb99aff, 0x3a2c60, 0xb99aff])
+};
+
+const VIOLET_LIGHT: Colors = Colors {
+    window: rgb(0xe9e7f0),
+    explorer: rgb(0xf4f2f9),
+    tooltip: rgb(0x1d1c24),
+    text: rgb(0x101014),
+    muted: rgb(0x494654),
+    subtle: rgb(0x5c5868),
+    rule: rgb(0xe9e7f0),
+    border: rgb(0xdbd7e6),
+    strong_border: rgb(0x807b8e),
+    hover: rgb(0xe8e5f2),
+    selected: rgb(0xdfd9ee),
+    scrollbar: rgba(0x5c5868, 82),
+    ..accented(LIGHT, [0x6446ac, 0x52378f, 0xffffff, 0x6446ac, 0x573696, 0xe3d9fc, 0x6446ac])
+};
+
+/// A pair of colors, for dark and for light.
+pub struct Accent {
+    /// Also how it is remembered.
+    pub name: &'static str,
+    dark: Colors,
+    light: Colors,
 }
+
+impl Accent {
+    pub fn colors(&self, theme: Theme) -> &Colors {
+        match theme {
+            Theme::Dark => &self.dark,
+            Theme::Light => &self.light,
+        }
+    }
+
+    pub fn named(name: &str) -> Option<&'static Self> {
+        ACCENTS.iter().find(|accent| accent.name == name)
+    }
+}
+
+/// The first is for those who never chose, the second is what there was before.
+pub static ACCENTS: [Accent; 6] = [
+    Accent { name: "Electric Violet", dark: VIOLET_DARK, light: VIOLET_LIGHT },
+    Accent { name: "Slate Blue", dark: DARK, light: LIGHT },
+    Accent {
+        name: "Cyan",
+        dark: accented(DARK, [0x45c5e3, 0x67d9ee, 0x101014, 0x5dd6ed, 0x82e3f2, 0x164558, 0x5dd6ed]),
+        light: accented(LIGHT, [0x00677d, 0x005367, 0xffffff, 0x007891, 0x005c70, 0xc4edf6, 0x00708c]),
+    },
+    Accent {
+        name: "Emerald",
+        dark: accented(DARK, [0x4dc59a, 0x70d9ab, 0x101014, 0x62d9a9, 0x83e1b9, 0x163f34, 0x63d9ab]),
+        light: accented(LIGHT, [0x086747, 0x085339, 0xffffff, 0x087754, 0x075a43, 0xc6efdd, 0x09704b]),
+    },
+    Accent {
+        name: "Amber",
+        dark: accented(DARK, [0xf1af4e, 0xf7c26b, 0x101014, 0xf4ba61, 0xf7cc89, 0x513716, 0xf5b75a]),
+        light: accented(LIGHT, [0x8e4d09, 0x763c08, 0xffffff, 0x985507, 0x784109, 0xfce4be, 0x955006]),
+    },
+    Accent {
+        name: "Rose",
+        dark: accented(DARK, [0xf284ab, 0xf8a2c1, 0x101014, 0xf996b7, 0xffadcb, 0x51283d, 0xff97be]),
+        light: accented(LIGHT, [0xa32d5d, 0x88244d, 0xffffff, 0xaf3766, 0x8a244e, 0xfbd5e6, 0xa03261]),
+    },
+];
 
 pub fn register_fonts() {
     let mut fonts = FONT_CONTEXT.lock();
@@ -336,10 +427,10 @@ pub mod icons {
         };
     }
     icons! {
+        CHECK "check"
         CLOSE "x"
         DOWN "chevron-down"
         DOWN_TO "arrow-down-to-line"
-        FILE "file"
         FOLDER "folder"
         FOLDER_ADD "folder-plus"
         FOLDER_OPEN "folder-open"
@@ -376,6 +467,22 @@ pub fn icon(
     })
 }
 
+/// What kind of file this is, by its name. The picture keeps its own colors, and most
+/// are the same in both themes.
+pub fn file_icon(app: App, name: &str) -> impl IntoView {
+    let icon = file_icons::lookup(name);
+    Svg::new(move || icon.svg(app.theme.get() == Theme::Light))
+        .style(|s| s.size(16.0, 16.0).flex_shrink(0.0).overflow_x(Overflow::Hidden).overflow_y(Overflow::Hidden))
+}
+
+/// A dot in the color of an accent.
+pub fn swatch(app: App, accent: impl Fn() -> &'static Accent + 'static) -> impl IntoView {
+    Empty::new().style(move |s| {
+        let fill = accent().colors(app.theme.get()).primary;
+        s.size(12.0, 12.0).flex_shrink(0.0).border_radius(6.0).background(fill)
+    })
+}
+
 pub fn tip<T: Into<String>>(
     app: App,
     view: impl IntoView + 'static,
@@ -396,16 +503,26 @@ pub fn tip<T: Into<String>>(
     })
 }
 
-/// A quiet square with an icon. `name` is its tooltip, and what a screen
-/// reader says. The keyboard stays where it was, unless `action` moves it.
+/// A quiet square with an icon.
 pub fn icon_button<T: Into<String>>(
     app: App,
     svg: impl Fn() -> &'static str + 'static,
     name: impl Fn() -> T + Copy + 'static,
     action: impl Fn() + 'static,
 ) -> impl IntoView {
+    quiet_button(app, icon(app, svg, 16.0, |c| c.muted), name, action)
+}
+
+/// `name` is its tooltip, and what a screen reader says. The keyboard stays where it
+/// was, unless `action` moves it.
+pub fn quiet_button<T: Into<String>>(
+    app: App,
+    sign: impl IntoView + 'static,
+    name: impl Fn() -> T + Copy + 'static,
+    action: impl Fn() + 'static,
+) -> impl IntoView {
     let button = Button::new()
-        .children(icon(app, svg, 16.0, |c| c.muted))
+        .children(sign)
         .on_click(move |_| {
             app.return_keyboard();
             action();
@@ -438,7 +555,7 @@ pub fn button(app: App, label: &'static str, weight: Weight, action: impl Fn() +
         match weight {
             Weight::Primary => s
                 .background(c.primary)
-                .color(Color::WHITE)
+                .color(c.on_primary)
                 .hover(|s| s.background(c.primary_hover))
                 .active(|s| s.background(c.primary_hover)),
             Weight::Plain => s.background(c.raised).border(1.0).border_color(c.strong_border.with_alpha(0.55)),
@@ -453,4 +570,36 @@ pub fn row_button(app: App, height: f64, action: impl Fn() + 'static) -> Button 
         let c = app.colors();
         s.apply(pressable(c)).width_full().height(height).padding_horiz(8.0).gap(8.0).border_radius(7.0)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_can_be_read_in_every_accent() {
+        let light = |color: Color| color.discard_alpha().relative_luminance() + 0.05;
+        let contrast = |one: Color, other: Color| light(one).max(light(other)) / light(one).min(light(other));
+        for (accent, theme) in ACCENTS.iter().flat_map(|accent| [(accent, Theme::Dark), (accent, Theme::Light)]) {
+            let c = accent.colors(theme);
+            let grounds = [c.window, c.explorer, c.editor, c.raised, c.hover, c.selected];
+            let pairs = grounds.iter().flat_map(|ground| {
+                [("text", c.text, 7.0), ("muted", c.muted, 4.5), ("subtle", c.subtle, 4.0), ("focus", c.focus, 3.0)]
+                    .map(|(what, color, least)| (what, color, *ground, least))
+            });
+            let others = [
+                ("button", c.on_primary, c.primary, 4.5),
+                ("button under the pointer", c.on_primary, c.primary_hover, 4.5),
+                ("selection", c.text, c.selection, 7.0),
+                ("accent", c.accent, c.editor, 3.0),
+                ("tooltip", c.on_tooltip, c.tooltip, 4.5),
+                ("trusted", c.good, c.explorer, 4.5),
+                ("warning", c.warning, c.warning_back, 4.5),
+            ];
+            for (what, color, ground, least) in pairs.chain(others) {
+                let found = contrast(color, ground);
+                assert!(found >= least, "{what} in {} {theme:?}: {found:.2} on {ground:?}", accent.name);
+            }
+        }
+    }
 }

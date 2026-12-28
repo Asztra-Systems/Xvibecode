@@ -2,11 +2,11 @@
 
 A lightweight desktop code editor for working in several folders with several terminals open. The first target is Windows 11, using Rust and [Floem](https://github.com/lapce/floem).
 
-**Project status**: early. You can open several folders, browse them, edit and save text files, and run terminals in them. Splitting the work area, search across folders and Git are planned.
+**Project status**: early. You can open several folders, browse them, edit and save text files, and run terminals in them. Six accents come in light and dark. Splitting the work area, search across folders and Git are planned.
 
 ## Build and run
 
-You need [Rust](https://rustup.rs) and, on Windows, the C++ build tools from Visual Studio. The right Rust version is chosen by `rust-toolchain.toml`. The first build takes a few minutes.
+You need [Rust](https://rustup.rs) and, on Windows, the C++ build tools from Visual Studio with a Windows SDK, which also puts the icon into the program. The right Rust version is chosen by `rust-toolchain.toml`. The first build takes a few minutes.
 
 ```sh
 cargo run --release -- path/to/frontend path/to/backend
@@ -39,4 +39,4 @@ The goal is a fast file explorer, a text editor and ordinary local terminals. Br
 
 [Apache License 2.0](LICENSE)
 
-The program contains the [IBM Plex Sans](https://github.com/IBM/plex) typeface under the [SIL Open Font License 1.1](assets/fonts/LICENSE-IBM-Plex.txt) and icons from [Lucide](https://lucide.dev) under the [ISC License](assets/icons/LICENSE-Lucide.txt). Its terminals are built on [alacritty_terminal](https://github.com/alacritty/alacritty) under the Apache License 2.0 and [portable-pty](https://github.com/wezterm/wezterm) under the MIT License.
+The program contains the [IBM Plex Sans](https://github.com/IBM/plex) typeface under the [SIL Open Font License 1.1](assets/fonts/LICENSE-IBM-Plex.txt) and icons from [Lucide](https://lucide.dev) under the [ISC License](assets/icons/LICENSE-Lucide.txt). The icons of files come from [Seti UI](https://github.com/jesseweed/seti-ui) by way of [Visual Studio Code](https://github.com/microsoft/vscode), and from [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme), all under the MIT License. [Their sources and changes](src/file_icons/SOURCES.md) are listed beside the notices for [Seti UI](src/file_icons/NOTICE-Seti.txt), [Visual Studio Code](src/file_icons/LICENSE-VSCode.txt) and [Material Icon Theme](src/file_icons/LICENSE-Material.txt). Pass these notices on with the program. Names and marks belong to their owners. Its terminals are built on [alacritty_terminal](https://github.com/alacritty/alacritty) under the Apache License 2.0 and [portable-pty](https://github.com/wezterm/wezterm) under the MIT License.

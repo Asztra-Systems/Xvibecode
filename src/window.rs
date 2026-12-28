@@ -87,7 +87,7 @@ pub fn view(app: App) -> impl IntoView {
         })
         .on_event_cont(listener::WindowGainedFocus, move |_, _| app.look_again())
         .on_event_cont(listener::WindowMaximizeChanged, move |_, is_maximized| app.maximized.set(*is_maximized))
-        .on_event_cont(listener::ThemeChanged, move |_, theme| app.theme.set(*theme))
+        .on_event_cont(listener::ThemeChanged, move |_, theme| app.show_colors(*theme, app.accent.get_untracked()))
         .style(move |s| s.size_full().apply(theme::window(app.colors())))
 }
 
@@ -292,12 +292,15 @@ fn tab(app: App, group: Group, open: Open, strip: RwSignal<f64>) -> impl IntoVie
         Open::File(file) => disk::shown(&file.path),
         Open::Terminal(terminal) => format!("{}\n{}", terminal.title.get(), disk::shown(&terminal.folder)),
     };
-    let sign = if matches!(open, Open::File(_)) { icons::FILE } else { icons::TERMINAL };
+    let sign = match &open {
+        Open::File(file) => theme::file_icon(app, &disk::name(&file.path)).into_any(),
+        Open::Terminal(_) => icon(app, || icons::TERMINAL, 15.0, |c| c.muted).into_any(),
+    };
     let is_active = move || group.front.get() == Some(id);
     let (is_near, has_keys) = (RwSignal::new(false), RwSignal::new(false));
     let label = Button::new()
         .children((
-            icon(app, move || sign, 15.0, |c| c.muted),
+            sign,
             Label::new(move || name.get()).style(|s| s.apply(semibold()).apply(shortened()).max_width(220.0)),
             Label::new(move || hint.get()).style(move |s| {
                 let s = s.apply(shortened()).max_width(154.0).font_size(12.0).color(app.colors().subtle);

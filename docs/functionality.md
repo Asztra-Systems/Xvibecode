@@ -4,7 +4,7 @@ The first part describes what works today. What is [planned](#planned) comes aft
 
 ## The window
 
-The explorer is on the left and the file on the right, with the terminals below it. The title bar has the open folders at its left. Click them for a menu that goes to a folder in the explorer or adds another one. The buttons at its right hide the explorer, show or hide the terminals and switch the theme. Drag the title bar anywhere else to move the window, and double-click it to maximize or restore.
+The explorer is on the left and the file on the right, with the terminals below it. The title bar has the mark of Xvibecode and the open folders at its left. Click the folders for a menu that goes to one in the explorer or adds another one. The buttons at its right hide the explorer, show or hide the terminals, choose the [accent and switch between light and dark](#theme). Drag the title bar anywhere else to move the window, also by the mark, and double-click it to maximize or restore.
 
 The line at the bottom says whether the file in front is **Saved**, **Unsaved** or **Not saved**, which means that saving it failed or has to wait for a decision. Its right side shows the encoding and line endings. For a terminal among the tabs, the line shows the folder it was started in.
 
@@ -25,6 +25,8 @@ Trusting one folder leaves the others alone. To change your mind, click **Truste
 A folder is read when you open it, and never what is below it. Folders come first. Files that start with a dot are shown and Git's own `.git` folder is not. Links and junctions are shown but not followed. If a folder cannot be read, the reason appears under it.
 
 Drag the grip between explorer and file to resize the explorer, and the one above the terminals to resize those. It is read again when you return to the window, press **F5** or click the round arrows above it.
+
+The icon of a file, here and on its tab, goes by its name alone: `Cargo.toml` has that of Rust and `config.toml` that of TOML. It does not say whether Xvibecode can open the file. A name that is not known has a plain one. Nothing is read or looked up for it.
 
 A filled row is the file in front. An outline shows the row that the keys act on while the explorer has the keyboard. Point at a name to see the whole path.
 
@@ -67,7 +69,11 @@ If a command changes the file in front, the file follows when you leave the term
 
 ## Theme
 
-The sun or moon at the top right switches between light and dark. The keyboard, selection, scroll position and undo history stay where they were. Your choice is remembered. Until you make one, Xvibecode follows Windows.
+The sun or moon at the top right switches between light and dark. Until you use it, Xvibecode follows Windows.
+
+The colored dot beside it opens the accents: **Electric Violet**, **Slate Blue**, **Cyan**, **Emerald**, **Amber** and **Rose**. Each works in light and dark. A new installation starts with Electric Violet. If you had chosen light or dark in a version from before there were accents, you keep its colors, which are now Slate Blue.
+
+Both choices are remembered apart. The keyboard, selection, scroll position and undo history stay where they were, and what runs in a terminal goes on. A terminal keeps its sixteen colors, which are those for light or dark. Icons of files and the mark keep theirs as well.
 
 ## Keys
 

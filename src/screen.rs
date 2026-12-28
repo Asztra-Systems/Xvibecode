@@ -665,11 +665,13 @@ mod tests {
     use alacritty_terminal::event::VoidListener;
     use alacritty_terminal::term::{Config, Term};
     use alacritty_terminal::vte::ansi::{Processor, StdSyncHandler};
+    use floem::window::Theme;
 
     use super::*;
+    use crate::theme::ACCENTS;
 
     fn picture_of(text: &str) -> Picture {
-        picture_in(theme::colors_of(true), text)
+        picture_in(ACCENTS[0].colors(Theme::Dark), text)
     }
 
     fn picture_in(c: &Colors, text: &str) -> Picture {
@@ -689,7 +691,7 @@ mod tests {
 
     #[test]
     fn colors_are_those_of_the_program() {
-        let c = theme::colors_of(true);
+        let c = ACCENTS[0].colors(Theme::Dark);
         let picture = picture_of("\x1b[31;44mab\x1b[7mc\x1b[0m\x1b[38;2;1;2;3;48;5;16md");
         let [(_, first, blue), (_, second, red), (_, third, black)] = &picture.grounds[..] else { panic!("grounds") };
         assert_eq!((first, second, third), (&(0..2), &(2..3), &(3..4)));
@@ -703,11 +705,11 @@ mod tests {
         let light = |color: Color| color.discard_alpha().relative_luminance() + 0.05;
         let grounds = (40..48).chain(100..108);
         for (ground, text) in grounds.flat_map(|ground| [30, 37, 39, 97].map(|text| (ground, text))) {
-            for is_dark in [true, false].into_iter().filter(|_| ground != text + 10) {
-                let picture = picture_in(theme::colors_of(is_dark), &format!("\x1b[{text};{ground}mx"));
+            for theme in [Theme::Dark, Theme::Light].into_iter().filter(|_| ground != text + 10) {
+                let picture = picture_in(ACCENTS[0].colors(theme), &format!("\x1b[{text};{ground}mx"));
                 let [red, green, blue, _] = picture.runs[0].2.color;
                 let (one, other) = (light(Color::from_rgb8(red, green, blue)), light(picture.grounds[0].2));
-                assert!(one.max(other) / one.min(other) > 4.0, "{text} on {ground}, dark: {is_dark}");
+                assert!(one.max(other) / one.min(other) > 4.0, "{text} on {ground}, {theme:?}");
             }
         }
         // What a program hides stays hidden.

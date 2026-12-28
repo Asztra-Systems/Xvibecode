@@ -22,6 +22,7 @@ use crate::disk::{self, Trouble};
 use crate::editor::OpenFile;
 use crate::prefs::Prefs;
 use crate::terminal::{State, Terminal, shells};
+use crate::theme::ACCENTS;
 use crate::window;
 
 const CONTROL: Modifiers = Modifiers::CONTROL;
@@ -1026,4 +1027,83 @@ fn a_shell_starts_in_a_folder_with_any_name_and_takes_any_text() {
     // An input method hands over whole words.
     test.window.type_text("日本語 é 👍");
     test.wait_for(|| screen(&terminal).contains("日本語 é 👍"));
+}
+
+#[test]
+fn an_accent_is_chosen_from_its_menu_and_remembered() {
+    let mut test = Test::new();
+    let file = test.file("left/app", "src/main.rs");
+    let is_open = |test: &Test| test.app.menu.with_untracked(Option::is_some);
+    let name = |test: &Test| test.app.accent.get_untracked().name;
+    let theme = test.app.theme.get_untracked();
+    assert_eq!(name(&test), "Electric Violet");
+    // The button left of the one for light and dark.
+    let open = |test: &mut Test| {
+        test.window.click(808.0, 23.0);
+        test.settle();
+        assert!(is_open(test));
+    };
+    open(&mut test);
+    test.write("x");
+    test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    assert!(!is_open(&test) && !unsaved(&file) && name(&test) == "Electric Violet");
+    test.write("x");
+    assert!(unsaved(&file), "the file has the keyboard again");
+
+    // It starts at the accent there is, wherever that is in the menu.
+    for (keys, expected) in [(1, "Slate Blue"), (0, "Slate Blue"), (2, "Emerald"), (3, "Electric Violet")] {
+        open(&mut test);
+        for _ in 0..keys {
+            test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
+        }
+        test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+        assert_eq!((name(&test), is_open(&test)), (expected, false));
+        assert_eq!(test.disk("prefs/accent.txt").trim(), expected);
+    }
+    test.write("y");
+    assert!(text(&file).starts_with("xy"), "it keeps the keyboard and the place in the text");
+    open(&mut test);
+    test.window.click(760.0, 206.0);
+    test.settle();
+    assert_eq!((name(&test), is_open(&test)), ("Rose", false), "a press on the last one");
+    assert_eq!(test.app.theme.get_untracked(), theme);
+    assert!(!test.path("prefs/theme.txt").exists(), "light and dark still follow the system");
+    let test = test.restart();
+    assert_eq!(name(&test), "Rose");
+}
+
+#[test]
+fn a_change_of_colors_leaves_work_and_shells_alone() {
+    let mut test = Test::new();
+    let file = test.file("left/app", "src/main.rs");
+    test.write("ab");
+    test.key(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
+    let cursor = file.editor().unwrap().cursor.get_untracked();
+    let (left, right) = (test.terminal("left/app"), test.terminal("right/app"));
+    test.command(&set("KEPT", "still-here"));
+    let tabs = (names(&test.app.main.tabs), names(&test.app.bottom.tabs));
+    for accent in &ACCENTS {
+        for _ in 0..2 {
+            test.app.choose_accent(accent);
+            test.app.switch_theme();
+            test.settle();
+            let colors = accent.colors(test.app.theme.get_untracked());
+            assert!(std::ptr::eq(test.app.colors(), colors));
+            for terminal in [&left, &right] {
+                assert!(terminal.is_live() && std::ptr::eq(*terminal.shared.colors.lock().unwrap(), colors));
+            }
+        }
+    }
+    assert_eq!((names(&test.app.main.tabs), names(&test.app.bottom.tabs)), tabs);
+    assert!(right.has_keyboard.get_untracked());
+    // It is the same shell, that still knows what it was told.
+    test.command(&format!("echo {}", variable("KEPT")));
+    test.wait_for(|| screen(&right).matches("still-here").count() > 1);
+    let editor = file.editor().unwrap();
+    assert_eq!(format!("{:?}", editor.cursor.get_untracked()), format!("{cursor:?}"));
+    assert!(unsaved(&file));
+    test.app.show(file.id);
+    test.settle();
+    test.control("z");
+    assert_eq!(text(&file), "// left\nfn main() {}\n");
 }

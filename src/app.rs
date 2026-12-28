@@ -1,6 +1,7 @@
 //! What the window holds, and everything that can be done to it.
 
 use std::cell::Cell;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -20,7 +21,7 @@ use crate::find::Find;
 use crate::frame::Menu;
 use crate::prefs::Prefs;
 use crate::terminal::{Shell, Terminal, shells};
-use crate::theme::{self, Colors};
+use crate::theme::{self, Accent, Colors};
 
 /// Names a root or a file for as long as the window has it. A folder that is
 /// removed and added again gets another one.
@@ -190,6 +191,7 @@ pub struct App {
     pub scope: Scope,
     prefs: RwSignal<Prefs>,
     pub theme: RwSignal<Theme>,
+    pub accent: RwSignal<&'static Accent>,
     pub roots: RwSignal<Vec<Rc<Root>>>,
     pub tree: Tree,
     /// The tabs beside the explorer, and the terminals below them.
@@ -218,6 +220,7 @@ impl App {
         let app = Self {
             window,
             scope,
+            accent: RwSignal::new(prefs.accent()),
             prefs: RwSignal::new(prefs),
             theme: RwSignal::new(theme),
             roots: RwSignal::new(Vec::new()),
@@ -282,20 +285,36 @@ impl App {
     // Theme
 
     pub fn colors(self) -> &'static Colors {
-        theme::colors(self.theme.get())
+        self.accent.get().colors(self.theme.get())
+    }
+
+    /// Everything that is open reads its colors anew, and stays as it is.
+    pub fn show_colors(self, theme: Theme, accent: &'static Accent) {
+        self.theme.set(theme);
+        self.accent.set(accent);
+        for terminal in self.terminals() {
+            *terminal.shared.colors.lock().unwrap() = accent.colors(theme);
+        }
     }
 
     pub fn switch_theme(self) {
         let theme = if self.theme.get_untracked() == Theme::Dark { Theme::Light } else { Theme::Dark };
-        self.theme.set(theme);
-        for terminal in self.terminals() {
-            terminal.shared.is_dark.store(theme == Theme::Dark, Relaxed);
-        }
+        let accent = self.accent.get_untracked();
+        self.show_colors(theme, accent);
         self.window.set_theme(Some(theme));
-        if let Err(error) = self.prefs.with_untracked(|prefs| prefs.set_theme(theme)) {
+        self.remember_colors(|prefs| prefs.set_theme(theme, accent));
+        self.return_keyboard();
+    }
+
+    pub fn choose_accent(self, accent: &'static Accent) {
+        self.show_colors(self.theme.get_untracked(), accent);
+        self.remember_colors(|prefs| prefs.set_accent(accent));
+    }
+
+    fn remember_colors(self, write: impl FnOnce(&Prefs) -> io::Result<()>) {
+        if let Err(error) = self.prefs.with_untracked(write) {
             self.notice.set(Some(format!("The theme will not be remembered. {error}")));
         }
-        self.return_keyboard();
     }
 
     // Folders
@@ -620,8 +639,8 @@ impl App {
         if root.trust.get_untracked() != Some(true) {
             return self.question.set(Some(Question::Trust(Launch { root, folder, shell })));
         }
-        let is_dark = self.theme.get_untracked() == Theme::Dark;
-        let terminal = Terminal::new(root.scope.create_child(), root.id, folder, shell, is_dark);
+        let colors = self.accent.get_untracked().colors(self.theme.get_untracked());
+        let terminal = Terminal::new(root.scope.create_child(), root.id, folder, shell, colors);
         let id = terminal.id;
         self.bottom.tabs.update(|tabs| tabs.push(Tab::Terminal(terminal)));
         self.show(id);

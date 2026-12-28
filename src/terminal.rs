@@ -26,7 +26,8 @@ use floem::reactive::{ExtSendTrigger, register_ext_trigger};
 use portable_pty::{CommandBuilder, MasterPty, PtyPair, PtySize, native_pty_system};
 
 use crate::app::{Id, next_id};
-use crate::{disk, theme};
+use crate::disk;
+use crate::theme::Colors;
 
 /// The lines that are kept once they have left the screen.
 const HISTORY: usize = 5_000;
@@ -122,7 +123,8 @@ pub struct Shared {
     input: SyncSender<Input>,
     pty: Mutex<Pty>,
     size: Mutex<Size>,
-    pub is_dark: AtomicBool,
+    /// Those of the window, for a program that asks.
+    pub colors: Mutex<&'static Colors>,
     /// Tells that the grid is not as it was painted.
     pub changed: ExtSendTrigger,
     /// Nothing is told until it was painted again, so a hidden terminal is quiet.
@@ -164,7 +166,7 @@ impl EventListener for Answers {
         let answer = match event {
             Event::PtyWrite(answer) => answer,
             Event::ColorRequest(index, answer) => {
-                let colors = theme::colors_of(shared.is_dark.load(SeqCst));
+                let colors = *shared.colors.lock().unwrap();
                 let color = colors.terminal(index).to_rgba8();
                 answer(Rgb { r: color.r, g: color.g, b: color.b })
             }
@@ -214,7 +216,7 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    pub fn new(scope: Scope, root: Id, folder: PathBuf, shell: &'static Shell, is_dark: bool) -> Rc<Self> {
+    pub fn new(scope: Scope, root: Id, folder: PathBuf, shell: &'static Shell, colors: &'static Colors) -> Rc<Self> {
         let (input, waiting) = sync_channel(INPUTS);
         let size = Size { columns: 80, rows: 24 };
         let (changed, titled) = scope.enter(|| (ExtSendTrigger::new(), ExtSendTrigger::new()));
@@ -222,7 +224,7 @@ impl Terminal {
             input,
             pty: Mutex::new(Pty::NotYet),
             size: Mutex::new(size),
-            is_dark: AtomicBool::new(is_dark),
+            colors: Mutex::new(colors),
             changed,
             is_painted: AtomicBool::new(true),
             title: Mutex::default(),
@@ -505,8 +507,10 @@ fn write(from: &Receiver<Input>, mut to: impl Write, grid: &FairMutex<Grid>, sha
 #[cfg(test)]
 mod tests {
     use alacritty_terminal::index::{Column, Line};
+    use floem::window::Theme;
 
     use super::*;
+    use crate::theme::ACCENTS;
 
     #[test]
     fn a_title_is_a_name_and_not_the_path_of_the_shell() {
@@ -519,7 +523,7 @@ mod tests {
 
     #[test]
     fn a_picture_that_is_never_finished_is_shown_after_a_moment() {
-        let terminal = Terminal::new(Scope::new(), 0, PathBuf::new(), &shells()[0], true);
+        let terminal = Terminal::new(Scope::new(), 0, PathBuf::new(), &shells()[0], ACCENTS[0].colors(Theme::Dark));
         let (to, from) = sync_channel(READS);
         let (grid, shared) = (terminal.grid.clone(), terminal.shared.clone());
         let parsing = thread::spawn(move || parse(&from, &grid, &shared));
@@ -537,13 +541,13 @@ mod tests {
     #[test]
     fn a_program_cannot_reach_the_clipboard_but_gets_its_other_answers() {
         let (input, waiting) = sync_channel(INPUTS);
-        let terminal = Terminal::new(Scope::new(), 0, PathBuf::new(), &shells()[0], true);
+        let terminal = Terminal::new(Scope::new(), 0, PathBuf::new(), &shells()[0], ACCENTS[0].colors(Theme::Dark));
         // The answers of this one come here.
         let shared = Arc::new(Shared {
             input,
             pty: Mutex::new(Pty::NotYet),
             size: Mutex::new(Size { columns: 80, rows: 24 }),
-            is_dark: AtomicBool::new(true),
+            colors: Mutex::new(ACCENTS[0].colors(Theme::Dark)),
             changed: terminal.shared.changed,
             is_painted: AtomicBool::new(false),
             title: Mutex::default(),
@@ -560,6 +564,6 @@ mod tests {
             .collect();
         let [place, color] = &answers[..] else { panic!("{answers:?}") };
         assert_eq!(place, "\x1b[1;1R");
-        assert!(color.starts_with("\x1b]11;rgb:"), "{color}");
+        assert!(color.starts_with("\x1b]11;rgb:1d1d/1c1c/2424"), "{color}");
     }
 }

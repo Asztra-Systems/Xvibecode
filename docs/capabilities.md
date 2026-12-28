@@ -5,7 +5,10 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 | Area | Available today | Verification |
 | --- | --- | --- |
 | Several folders in one window, with trust for each | Yes | Automated tests and the real window |
-| Text editing, find in file, saving and light and dark themes | Yes | Automated tests and the real window |
+| Text editing, find in file and saving | Yes | Automated tests and the real window |
+| Six accents, each in light and dark | Yes | Automated tests and the real window |
+| Icons by the type of a file, in the explorer and on tabs | Yes | Automated tests and the real window |
+| The mark in the title bar, the taskbar and the program file | Yes | The real window and Windows Explorer |
 | Browsing folders with the mouse or keyboard | Yes | Automated tests and the real window |
 | A title bar of its own, with the folders, the theme and the usual window controls | Yes | The real window |
 | Several terminals, below the file or among the tabs, with PowerShell, Windows PowerShell, Command Prompt or Git Bash | Yes | Automated tests and the real window |
@@ -17,6 +20,18 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 ## What was checked
 
 Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test.
+
+### Colors, icons and the mark
+
+Checked on December 28, 2026.
+
+- All twelve combinations with two shells running, one of them moved to a tab and back. Process IDs, folders and variables stayed the same. The editor and a scrolled terminal looked the same afterwards but for the blinking cursor. Typing replaced the text that had been selected before, and undo went back to the start. Half a command in a shell was still there and could be finished.
+- The accent menu with the mouse and the arrow keys, **Esc**, and in a window of 480 × 320.
+- The accent and the theme after a restart, with a damaged setting, with one from before there were accents, and on a new installation. The first press of the button for light and dark keeps Electric Violet.
+- In Slate Blue, the editor, a terminal and the window buttons matched the previous version pixel for pixel.
+- An automated test measures the contrast of text, buttons, focus, selection and warnings in every combination.
+- All 247 icons were drawn on light and dark and looked at. Names such as `Cargo.toml`, `config.toml`, `view.test.ts`, `Dockerfile`, `LICENSE-MIT`, `Mixed.RS` and one of an unknown type were looked at in the explorer and on tabs, with two folders that have files of the same names.
+- The mark moves the window and maximizes it like the rest of the title bar. A copy of the program at a new path showed its icon in the taskbar and in Windows Explorer. For **Alt+Tab**, the window has the icon that Windows asks for, but the list itself was not photographed.
 
 ### Terminals
 
@@ -60,7 +75,9 @@ Release build on a laptop with an Intel Core i7-13620H, 16 GB of memory and an N
 | The same with 5,000 files in one folder | 675 ms | 698 ms |
 | Opening a folder of 5,000 files in the window | 22 ms | 24 ms |
 
-A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time. Its working set was about 316 MB. With the terminals built in, all of this was the same within a few percent.
+A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time. Its working set was about 316 MB. With the terminals built in, and again with the accents and icons, all of this was the same within a few percent.
+
+Scrolling 400 steps through 5,000 files of 46 types, the window answered within 2 ms at worst, about as before each type had its icon. The program file has 26.3 MB. The icons, the pictures of the mark and the rest of this version added 0.9 MB of that.
 
 With terminals, over 20 seconds each and with one file open. The shells and what runs in them are counted apart.
 
@@ -106,6 +123,7 @@ The increase stays, as it is the history of the four terminals. A full one takes
 - Pointing at the maximize button does not offer the Windows 11 snap layouts, and a right click on the title bar opens no menu. Dragging to the top and **Windows+Left** do work.
 - The explorer is resized with the mouse only.
 - **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs. In a file, **Tab** and **Shift+Tab** both insert a tab.
-- All files have the same icon.
+- Icons go by the name only, and cannot be changed. For an ending that several programs use, one was chosen. Folders have the same icon.
+- In the light theme, the edges of some file icons are a little darker than they were drawn.
 
 **Untested**: Codex and other command-line agents, which were not installed, input methods for Chinese, Japanese and Korean, other keyboard layouts, display scaling above 100 %, several monitors, screen readers, network drives, other versions of Windows, macOS and Linux.

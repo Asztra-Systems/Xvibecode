@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use base64::prelude::{BASE64_STANDARD, Engine};
 use floem::ViewId;
 use floem::accesskit::Role;
 use floem::event::EventPropagation;
@@ -15,7 +16,7 @@ use floem::window::ResizeDirection;
 
 use crate::app::{App, Tab};
 use crate::disk;
-use crate::theme::{self, icon, icon_button, icons, row_button, semibold, shortened};
+use crate::theme::{self, ACCENTS, Accent, icon, icon_button, icons, quiet_button, row_button, semibold, shortened};
 
 pub fn title_bar(app: App) -> impl IntoView {
     let is_dark = move || app.theme.get() == floem::window::Theme::Dark;
@@ -27,11 +28,17 @@ pub fn title_bar(app: App) -> impl IntoView {
         Some(_) => "Show the terminals (Ctrl+`)",
     };
     let panel = icon_button(app, || icons::PANEL, panel, move || app.toggle_panel());
-    let controls = Stack::horizontal()
+    let controls = Stack::horizontal();
+    let id = controls.view_id();
+    // Below the title bar, and not further right than these.
+    let accents = move || app.open_menu(Menu::accents(app, Point::new(id.visual_rect().x1, theme::TITLE_BAR)));
+    let accent = move || app.accent.get();
+    let controls = controls
         .children((
             Stack::horizontal()
                 .children((sidebar, panel))
                 .style(move |s| s.gap(4.0).apply_if(!app.has_roots(), |s| s.hide())),
+            quiet_button(app, theme::swatch(app, accent), move || format!("Accent: {}", accent().name), accents),
             icon_button(
                 app,
                 move || if is_dark() { icons::SUN } else { icons::MOON },
@@ -53,11 +60,37 @@ pub fn title_bar(app: App) -> impl IntoView {
             caption(app, || icons::CLOSE, || CLOSE, |window| window.request_close()),
         ))
         .style(|s| s.height_full().flex_shrink(0.0));
+    let mark = Svg::new(move || mark(app.colors().window)).style(|s| s.size(23.0, 21.0));
+    let mark = DragWindowArea::new()
+        .children(mark)
+        .style(|s| s.height_full().flex_shrink(0.0).items_center().padding_left(15.0).padding_right(5.0));
     // Empty, so that a press on a control never starts to move the window.
     let handle = DragWindowArea::new().style(|s| s.height_full().flex_grow(1.0).flex_basis(0.0).min_width(24.0));
     Stack::horizontal()
-        .children((workspace(app), handle, controls, captions))
-        .style(|s| s.width_full().height(theme::TITLE_BAR).flex_shrink(0.0).items_center().padding_left(theme::GAP))
+        .children((mark, workspace(app), handle, controls, captions))
+        .style(|s| s.width_full().height(theme::TITLE_BAR).flex_shrink(0.0).items_center())
+}
+
+/// The mark of the application, as it was drawn. It is much smaller here than its
+/// picture, and one pass would leave out some of that: these are four, each a quarter
+/// of a pixel to a side, that count the same in the end. The ground is part of it, as
+/// what is half transparent would come out too dark otherwise.
+fn mark(ground: Color) -> String {
+    let picture = BASE64_STANDARD.encode(include_bytes!("../assets/brand/xvibecode-64.png"));
+    let ground = ground.to_rgba8();
+    let ground = format!("rgb({},{},{})", ground.r, ground.g, ground.b);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 21">
+        <defs><g id="mark">
+            <rect x="-1" y="-1" width="25" height="23" fill="{ground}"/>
+            <image width="23" height="21" href="data:image/png;base64,{picture}"/>
+        </g></defs>
+        <use href="#mark" x="-.25" y="-.25"/>
+        <use href="#mark" x=".25" y="-.25" opacity="0.5"/>
+        <use href="#mark" x="-.25" y=".25" opacity="0.33333"/>
+        <use href="#mark" x=".25" y=".25" opacity="0.25"/>
+        </svg>"##
+    )
 }
 
 const CLOSE: &str = "Close";
@@ -193,7 +226,7 @@ pub fn status(app: App) -> impl IntoView {
 
 #[derive(Clone)]
 enum Line {
-    Item { label: String, note: String, action: Rc<dyn Fn()> },
+    Item { label: String, note: String, accent: Option<&'static Accent>, action: Rc<dyn Fn()> },
     Rule,
 }
 
@@ -201,21 +234,34 @@ enum Line {
 #[derive(Clone)]
 pub struct Menu {
     at: Point,
+    width: f64,
     lines: Vec<Line>,
 }
 
 impl Menu {
-    const WIDTH: f64 = 248.0;
     const ROW: f64 = 28.0;
     const RULE: f64 = 11.0;
     const PADDING: f64 = 5.0;
 
     pub fn new(at: Point) -> Self {
-        Self { at, lines: Vec::new() }
+        Self { at, width: 248.0, lines: Vec::new() }
+    }
+
+    /// The accents to choose from, with their colors. `at` is the right corner.
+    fn accents(app: App, at: Point) -> Self {
+        let width = 172.0;
+        let line = |accent: &'static Accent| Line::Item {
+            label: accent.name.into(),
+            note: String::new(),
+            accent: Some(accent),
+            action: Rc::new(move || app.choose_accent(accent)),
+        };
+        Self { at: Point::new(at.x - width, at.y), width, lines: ACCENTS.iter().map(line).collect() }
     }
 
     pub fn item(mut self, label: impl Into<String>, note: impl Into<String>, action: impl Fn() + 'static) -> Self {
-        self.lines.push(Line::Item { label: label.into(), note: note.into(), action: Rc::new(action) });
+        let (label, note) = (label.into(), note.into());
+        self.lines.push(Line::Item { label, note, accent: None, action: Rc::new(action) });
         self
     }
 
@@ -229,7 +275,7 @@ impl Menu {
         let height = |line: &Line| if matches!(line, Line::Rule) { Self::RULE } else { Self::ROW };
         let height = self.lines.iter().map(height).sum::<f64>() + 2.0 * Self::PADDING;
         let fit = |at: f64, size: f64, room: f64| at.min(room - size - theme::GAP).max(theme::GAP);
-        Point::new(fit(self.at.x, Self::WIDTH, window.width), fit(self.at.y, height, window.height))
+        Point::new(fit(self.at.x, self.width, window.width), fit(self.at.y, height, window.height))
     }
 }
 
@@ -244,8 +290,10 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
     let at = menu.place(app.window_size());
     let (mut views, mut rows) = (Vec::new(), Vec::<ViewId>::new());
     let current = Rc::new(Cell::new(0));
+    // The keyboard starts at the first one, or at the accent there is now.
+    let mut start = 0;
     for line in menu.lines {
-        let Line::Item { label, note, action } = line else {
+        let Line::Item { label, note, accent, action } = line else {
             let rule = Empty::new().style(move |s| {
                 s.width_full().height(1.0).margin_vert((Menu::RULE - 1.0) / 2.0).background(app.colors().border)
             });
@@ -257,18 +305,31 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
             app.close_menu();
             action();
         };
+        let is_chosen = accent.is_some_and(|accent| std::ptr::eq(accent, app.accent.get_untracked()));
+        if is_chosen {
+            start = index;
+        }
+        let check = icon(app, || icons::CHECK, 14.0, |c| c.accent_text).style(|s| s.margin_left(floem::unit::Auto));
         let row = row_button(app, Menu::ROW, choose)
+            .children(accent.map(|accent| theme::swatch(app, move || accent)).into_iter().collect::<Vec<_>>())
             .children((
                 Label::new(label).style(|s| s.apply(shortened())),
                 Label::new(note).style(move |s| s.apply(shortened()).font_size(12.0).color(app.colors().subtle)),
             ))
+            .children(is_chosen.then_some(check).into_iter().collect::<Vec<_>>())
+            .semantics(move |node| {
+                if accent.is_some() {
+                    node.set_role(Role::MenuItemRadio);
+                    node.set_toggled(is_chosen.into());
+                }
+            })
             .on_event_cont(listener::FocusGained, move |_, _| focused.set(index))
             .style(move |s| s.font_size(12.5).focus(|s| s.background(app.colors().selected)));
         rows.push(row.view_id());
         views.push(row.into_any());
     }
-    let first = rows[0];
-    Timer::next_frame(move || first.request_focus());
+    let start = rows[start];
+    Timer::next_frame(move || start.request_focus());
     let key = move |pressed: &KeyboardEvent| {
         let to = match pressed.key {
             Key::Named(NamedKey::Escape) => {
@@ -292,7 +353,7 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
                 .absolute()
                 .inset_left(at.x)
                 .inset_top(at.y)
-                .width(Menu::WIDTH)
+                .width(menu.width)
                 .padding(Menu::PADDING)
                 .focus_scope(FocusScope::new().contain(true))
         })

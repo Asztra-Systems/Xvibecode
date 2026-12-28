@@ -311,24 +311,23 @@ fn row_view(app: App, row: Row) -> impl IntoView {
         Item::Entry(entry) => entry.name.clone(),
         Item::Note(_, text) => text.clone(),
     };
-    // The icon, and whether an arrow comes before it.
-    let sign = match &row.item {
-        Item::Root { .. } => Some((if row.is_open { icons::FOLDER_OPEN } else { icons::FOLDER }, true)),
-        Item::Entry(entry) => Some(match entry.kind {
-            Kind::Folder => (if row.is_open { icons::FOLDER_OPEN } else { icons::FOLDER }, true),
-            Kind::File => (icons::FILE, false),
-            Kind::Link => (icons::LINK, false),
-        }),
+    let kind = match &row.item {
+        Item::Root { .. } => Some(Kind::Folder),
+        Item::Entry(entry) => Some(entry.kind),
         Item::Note(..) => None,
     };
     let mut parts: Vec<Box<dyn View>> = Vec::new();
-    let has_arrow = sign.is_some_and(|(_, has_arrow)| has_arrow);
+    let has_arrow = kind == Some(Kind::Folder);
     if has_arrow {
         let arrow = if row.is_open { icons::DOWN } else { icons::RIGHT };
         parts.push(icon(app, move || arrow, 14.0, |c| c.subtle).style(|s| s.margin_right(-2.0)).into_any());
     }
-    if let Some((sign, _)) = sign {
-        parts.push(icon(app, move || sign, 16.0, |c| c.muted).into_any());
+    let of_folder = if row.is_open { icons::FOLDER_OPEN } else { icons::FOLDER };
+    match kind {
+        Some(Kind::File) => parts.push(theme::file_icon(app, &name).into_any()),
+        Some(Kind::Folder) => parts.push(icon(app, move || of_folder, 16.0, |c| c.muted).into_any()),
+        Some(Kind::Link) => parts.push(icon(app, || icons::LINK, 16.0, |c| c.muted).into_any()),
+        None => {}
     }
     let is_root = matches!(row.item, Item::Root { .. });
     let is_quiet = !is_root && !matches!(&row.item, Item::Entry(entry) if entry.kind != Kind::Link);

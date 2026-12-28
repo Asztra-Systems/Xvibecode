@@ -1,11 +1,13 @@
 //! What this user decided, kept in their own local folder and never in a
-//! project: the theme, and which folders are trusted.
+//! project: how the window looks, and which folders are trusted.
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use floem::window::Theme;
+
+use crate::theme::{ACCENTS, Accent};
 
 const TRUSTED: &str = "trusted";
 const RESTRICTED: &str = "restricted";
@@ -51,8 +53,26 @@ impl Prefs {
         self.replace("shell.txt", &format!("{name}\n"))
     }
 
-    pub fn set_theme(&self, theme: Theme) -> io::Result<()> {
+    /// Together with the accent, since a theme alone means that there was only one
+    /// to choose from. See [`Self::accent`].
+    pub fn set_theme(&self, theme: Theme, accent: &Accent) -> io::Result<()> {
+        self.set_accent(accent)?;
         self.replace("theme.txt", if theme == Theme::Dark { "dark\n" } else { "light\n" })
+    }
+
+    /// Whoever chose a theme before there were accents keeps the colors they know.
+    pub fn accent(&self) -> &'static Accent {
+        let [first, before, ..] = &ACCENTS;
+        let Ok(folder) = self.folder() else { return first };
+        match fs::read(folder.join("accent.txt")) {
+            Ok(name) => str::from_utf8(&name).ok().and_then(|name| Accent::named(name.trim())).unwrap_or(first),
+            Err(error) if error.kind() == ErrorKind::NotFound && self.theme().is_some() => before,
+            Err(_) => first,
+        }
+    }
+
+    pub fn set_accent(&self, accent: &Accent) -> io::Result<()> {
+        self.replace("accent.txt", &format!("{}\n", accent.name))
     }
 
     /// The decision about exactly this resolved folder. None was made, or none
@@ -149,10 +169,41 @@ mod tests {
         let prefs = Prefs::in_folder(folder.path().into());
         assert_eq!(prefs.theme(), None);
         for theme in [Theme::Dark, Theme::Light] {
-            prefs.set_theme(theme).unwrap();
+            prefs.set_theme(theme, &ACCENTS[0]).unwrap();
             assert_eq!(prefs.theme(), Some(theme));
         }
         fs::write(folder.path().join("theme.txt"), "sepia").unwrap();
         assert_eq!(prefs.theme(), None);
+    }
+
+    #[test]
+    fn the_accent_is_remembered_and_an_older_choice_keeps_its_look() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::in_folder(folder.path().join("prefs"));
+        let (theme, accent) = (folder.path().join("prefs/theme.txt"), folder.path().join("prefs/accent.txt"));
+        assert_eq!(prefs.accent().name, "Electric Violet", "a new installation");
+        assert_eq!(Prefs { folder: None }.accent().name, "Electric Violet");
+        fs::create_dir(folder.path().join("prefs")).unwrap();
+        for saved in ["dark\n", "light\n"] {
+            fs::write(&theme, saved).unwrap();
+            assert_eq!(prefs.accent().name, "Slate Blue", "{saved:?} from before there were accents");
+        }
+        fs::write(&theme, "sepia").unwrap();
+        assert_eq!(prefs.accent().name, "Electric Violet", "nothing that was ever saved");
+        for choice in &ACCENTS {
+            prefs.set_accent(choice).unwrap();
+            assert_eq!(prefs.accent().name, choice.name);
+        }
+        assert_eq!(prefs.theme(), None, "the theme still follows the system");
+        fs::write(&theme, "dark\n").unwrap();
+        for damaged in [&b""[..], b"Teal", b"electric violet", b"\xFF\0"] {
+            fs::write(&accent, damaged).unwrap();
+            assert_eq!((prefs.accent().name, prefs.theme()), ("Electric Violet", Some(Theme::Dark)), "{damaged:?}");
+        }
+        // The first press of the button for light and dark is not an older choice.
+        fs::remove_file(&accent).unwrap();
+        fs::remove_file(&theme).unwrap();
+        prefs.set_theme(Theme::Light, prefs.accent()).unwrap();
+        assert_eq!((prefs.accent().name, prefs.theme()), ("Electric Violet", Some(Theme::Light)));
     }
 }
