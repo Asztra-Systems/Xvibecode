@@ -2,7 +2,7 @@
 
 A lightweight desktop code editor for working in several folders with several terminals open. The first target is Windows 11, using Rust and [Floem](https://github.com/lapce/floem).
 
-**Project status**: early. You can open several folders, browse them, edit and save text files, and run terminals in them. Drag any tab, of a file or a terminal, to put it beside, above or below another one. The last workspace can be reopened. Six accents come in light and dark. Search across folders and Git are planned.
+**Project status**: early. You can open several folders, browse them, edit and save text files, and run terminals in them. Create, rename, move and recycle files, or drag them between the folders and from File Explorer. What a tool in a terminal changes shows up at once. **Ctrl+P** goes to a file and **Ctrl+Shift+F** searches all folders. Drag any tab, of a file or a terminal, to put it beside, above or below another one. The last workspace can be reopened. Six accents come in light and dark. Git is planned.
 
 ## Build and run
 
@@ -26,7 +26,7 @@ cargo test --locked
 
 ## Where it is going
 
-Open a frontend and a backend in one window. Run the dev server below the code and put an interactive CLI beside it, or into a full-size tab, without restarting it. That much works today. Next, find and manage files across the folders. When you review a change, see which repository and branch it belongs to before you commit.
+Open a frontend and a backend in one window. Run the dev server below the code and put an interactive CLI beside it, or into a full-size tab, without restarting it. That much works today. So does finding and managing files across the folders. Next, when you review a change, see which repository and branch it belongs to before you commit.
 
 The goal is a fast file explorer, a text editor and ordinary local terminals. Bring the shell and command-line tools you already use. Xvibecode will leave accounts, credentials and AI sessions to those tools.
 

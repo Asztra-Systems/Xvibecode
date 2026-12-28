@@ -10,21 +10,26 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use floem::ViewId;
-use floem::kurbo::{Point, Rect, Size};
+use floem::kurbo::{Point, Size};
 use floem::prelude::*;
 use floem::settle::PendingWork;
 use floem::window::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use rfd::FileDialog;
 
+use crate::arrange::Job;
 use crate::disk::{self, Trouble};
+use crate::drag::{Drag, Visitors};
 use crate::editor::OpenFile;
 use crate::explorer::Tree;
 use crate::frame::Menu;
 use crate::layout::{Group, Key, Layout, Places, Side, Target};
 use crate::prefs::{Prefs, Workspace};
+use crate::quick::Quick;
+use crate::search::Search;
 use crate::terminal::{Shell, State, Terminal, shells};
-use crate::theme::{self, Accent, Colors};
+use crate::theme::{self, Accent, Colors, Weight};
+use crate::watch::Watch;
 
 /// Names a root or a file for as long as the window has it. A folder that is
 /// removed and added again gets another one.
@@ -49,6 +54,13 @@ pub fn background<T: Send + 'static>(
         send(work());
         drop(pending);
     });
+}
+
+/// A match in a file, as it was when it was found.
+pub struct Place {
+    pub line: usize,
+    pub start: usize,
+    pub wanted: String,
 }
 
 /// A folder the user opened.
@@ -79,7 +91,7 @@ impl Tab {
 
     fn root(&self) -> Id {
         match self {
-            Self::File(file) => file.root,
+            Self::File(file) => file.root.get_untracked(),
             Self::Terminal(terminal) => terminal.root,
         }
     }
@@ -98,16 +110,6 @@ impl Tab {
             Self::Terminal(terminal) => terminal.focus(),
         }
     }
-}
-
-/// A tab on its way.
-#[derive(Clone, Copy, PartialEq)]
-pub struct Drag {
-    pub tab: Id,
-    /// The pointer, in the window.
-    pub at: Point,
-    /// Where it would go now, and what shows that in the work area.
-    pub aim: Option<(Target, Rect)>,
 }
 
 /// What is being closed.
@@ -141,11 +143,29 @@ pub enum Shown {
 #[derive(Clone)]
 pub enum Question {
     /// Files that would lose their edits, and shells that would end.
-    Close { closing: Closing, files: Vec<Rc<OpenFile>>, terminals: Vec<Rc<Terminal>> },
+    Close {
+        closing: Closing,
+        files: Vec<Rc<OpenFile>>,
+        terminals: Vec<Rc<Terminal>>,
+    },
     /// A shell in a folder that is not trusted.
     Trust(Launch),
     /// Several lines for a shell that would run each of them at once.
     Paste(Rc<Terminal>, String),
+    Ask(Ask),
+}
+
+/// A button of a question, and what it does.
+pub type Choice = (&'static str, Weight, Rc<dyn Fn()>);
+
+/// A question about files. Each answer does something, and to cancel does nothing.
+#[derive(Clone)]
+pub struct Ask {
+    pub what: String,
+    pub details: String,
+    /// Someone who types on must not have agreed with that.
+    pub is_careful: bool,
+    pub choices: Vec<Choice>,
 }
 
 /// This window, for a dialog that belongs to it.
@@ -184,6 +204,8 @@ pub struct App {
     pub current: Memo<Option<Id>>,
     active: Memo<Option<Id>>,
     pub drag: RwSignal<Option<Drag>>,
+    /// What another program holds over this window, as far as it is known yet.
+    pub visitors: RwSignal<Visitors>,
     /// The row of tabs of each group.
     pub rows: RwSignal<HashMap<Key, ViewId>>,
     /// How the workspace was written down last, and whether that is about to be done.
@@ -194,6 +216,11 @@ pub struct App {
     /// What was looked for last.
     pub wanted: RwSignal<String>,
     pub notice: RwSignal<Option<String>>,
+    /// What is being done to files right now.
+    pub jobs: RwSignal<Vec<Rc<Job>>>,
+    pub watch: RwSignal<Option<Rc<Watch>>>,
+    pub quick: Quick,
+    pub search: Search,
     /// A root whose trust is asked about again.
     pub asking: RwSignal<Option<Id>>,
     pub question: RwSignal<Option<Question>>,
@@ -234,12 +261,17 @@ impl App {
             current: Memo::new(move |_| layout.with(|layout| layout.in_use().front)),
             active: Memo::new(active),
             drag: RwSignal::new(None),
+            visitors: RwSignal::new(Visitors::Unknown),
             rows: RwSignal::new(HashMap::new()),
             record: RwSignal::new(None),
             is_record_due: RwSignal::new(false),
             asked: RwSignal::new(0),
             wanted: RwSignal::new(String::new()),
             notice: RwSignal::new(None),
+            jobs: RwSignal::new(Vec::new()),
+            watch: RwSignal::new(None),
+            quick: Quick::new(),
+            search: Search::new(),
             asking: RwSignal::new(None),
             question: RwSignal::new(None),
             menu: RwSignal::new(None),
@@ -391,7 +423,11 @@ impl App {
         let scope = self.scope.create_child();
         let root = Rc::new(Root { id: next_id(), path, trust: scope.create_rw_signal(trust), scope });
         self.roots.update(|roots| roots.push(root.clone()));
-        self.tree.read(&root, vec![root.path.clone()]);
+        self.tree.read_after(&root, vec![root.path.clone()], self.begin_watch(root.path.clone()), move |watched| {
+            if let Err(error) = watched {
+                self.cannot_watch(&error);
+            }
+        });
         self.tree.go_to(root.path.clone());
         self.tree.focus();
     }
@@ -414,6 +450,8 @@ impl App {
 
     /// Read what is shown of every folder again, and look at the files in front.
     pub fn look_again(self) {
+        self.tree.check_cut();
+        self.watch_again();
         for root in self.roots.get_untracked() {
             self.tree.refresh(&root);
         }
@@ -435,15 +473,40 @@ impl App {
     }
 
     fn opened(self, path: &Path) -> Option<Id> {
-        let is_it = |tab: &&Tab| matches!(tab, Tab::File(file) if file.path == path);
+        let is_it = |tab: &&Tab| matches!(tab, Tab::File(file) if file.path.with_untracked(|own| own == path));
         self.tabs.with_untracked(|tabs| tabs.iter().find(is_it).map(Tab::id))
     }
 
     pub fn open_file(self, root: &Root, path: PathBuf) {
+        self.open_with(root, path, true, None);
+    }
+
+    /// Open it, and go to a place in it.
+    pub fn open_file_at(self, root: &Root, path: PathBuf, place: Place) {
+        self.open_with(root, path, true, Some(place));
+    }
+
+    /// Open it, and leave the keyboard where it is.
+    pub fn look_at_file(self, root: &Root, path: PathBuf) {
+        self.open_with(root, path, false, None);
+    }
+
+    fn open_with(self, root: &Root, path: PathBuf, takes_keyboard: bool, place: Option<Place>) {
         self.asked.update(|asked| *asked += 1);
         let asked = self.asked.get_untracked();
+        let show = move |id: Id| {
+            if takes_keyboard {
+                self.show(id)
+            } else {
+                self.bring_to_front(id)
+            }
+            // It may have got its view just now.
+            if let (Some(file), Some(place)) = (self.tab(id).and_then(Tab::file), place) {
+                Timer::next_frame(move || file.go_to(&place));
+            }
+        };
         if let Some(id) = self.opened(&path) {
-            return self.show(id);
+            return show(id);
         }
         let (id, scope, from) = (root.id, root.scope, path.clone());
         background(
@@ -459,16 +522,53 @@ impl App {
                     Err(trouble) => return self.report(&path, "cannot be opened", &trouble),
                 };
                 let id = self.opened(&path).unwrap_or_else(|| {
-                    let file = OpenFile::new(scope.create_child(), id, path, contents);
+                    let file = OpenFile::new(self.scope.create_child(), id, path, contents);
                     let id = file.id;
                     self.add_tab(Tab::File(file), self.place_for_file(), self.asked.get_untracked() == asked);
                     id
                 });
                 if self.asked.get_untracked() == asked {
-                    self.show(id);
+                    show(id);
                 }
             },
         );
+    }
+
+    /// Open all of these in one place, or move them there. The last one comes to the front.
+    pub fn open_files_at(self, paths: Vec<PathBuf>, target: Target) {
+        let new: Vec<_> = paths.iter().filter(|path| self.opened(path).is_none()).cloned().collect();
+        let load = |path: PathBuf| (disk::load(&path), path);
+        let work = move || new.into_iter().map(load).map(|(loaded, path)| (path, loaded)).collect::<HashMap<_, _>>();
+        background(self.scope, work, move |mut loaded| {
+            let (mut target, mut last) = (target, None);
+            for path in paths {
+                let id = match (self.opened(&path), loaded.remove(&path), self.root_of(&path)) {
+                    (Some(id), ..) => {
+                        self.layout.update(|layout| layout.put(id, target));
+                        id
+                    }
+                    (None, Some(Ok(contents)), Some(root)) => {
+                        let file = OpenFile::new(self.scope.create_child(), root.id, path, contents);
+                        let id = file.id;
+                        self.add_tab(Tab::File(file), target, true);
+                        id
+                    }
+                    (None, Some(Err(trouble)), _) => {
+                        self.report(&path, "cannot be opened", &trouble);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                last = Some(id);
+                // The others go where the first one went, also if that is a new group.
+                if let Some(key) = self.layout.with_untracked(|layout| layout.group_of(id).map(|group| group.key)) {
+                    target = Target::In(key, usize::MAX);
+                }
+            }
+            if let Some(last) = last {
+                self.show(last);
+            }
+        });
     }
 
     fn report(self, path: &std::path::Path, what: &str, trouble: &Trouble) {
@@ -487,7 +587,7 @@ impl App {
     }
 
     pub fn save_copy(self, file: &Rc<OpenFile>) {
-        let (file, path) = (file.clone(), PathBuf::from(disk::shown(&file.path)));
+        let (file, path) = (file.clone(), PathBuf::from(disk::shown(&file.path.get_untracked())));
         let part = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
         let extension = path.extension().map(|_| format!(".{}", part(path.extension()))).unwrap_or_default();
         let dialog = FileDialog::new()
@@ -534,13 +634,18 @@ impl App {
         });
     }
 
+    /// Bring it to the front of its group.
+    fn bring_to_front(self, id: Id) {
+        self.layout.update(|layout| layout.show(id));
+        if let Some(file) = self.tab(id).and_then(Tab::file) {
+            file.look_at_disk();
+        }
+    }
+
     /// Bring it to the front of its group and give it the keyboard.
     pub fn show(self, id: Id) {
         let Some(tab) = self.tab(id) else { return };
-        self.layout.update(|layout| layout.show(id));
-        if let Tab::File(file) = &tab {
-            file.look_at_disk();
-        }
+        self.bring_to_front(id);
         // It may have got its view just now. A question keeps the keyboard.
         Timer::next_frame(move || {
             if self.question.with_untracked(Option::is_none) {
@@ -626,61 +731,6 @@ impl App {
         }
     }
 
-    /// A tab is held at this point of the window.
-    pub fn drag_to(self, tab: Id, at: Point) {
-        let Some(work) = self.work.get_untracked() else { return };
-        let (origin, size) = (work.visual_rect_no_clip().origin().to_vec2(), self.area.get_untracked());
-        let row =
-            |group: Key| self.rows.with_untracked(|rows| rows.get(&group).map(ViewId::children)).unwrap_or_default();
-        let tabs = |group: Key| row(group).iter().map(|tab| tab.visual_rect_no_clip() - origin).collect::<Vec<_>>();
-        let before = self.drag.get_untracked().and_then(|drag| drag.aim);
-        let target = self.layout.with_untracked(|layout| layout.target(tab, at - origin, size, tabs));
-        let aim = target.and_then(|target| match target {
-            Target::In(group, index) if index != usize::MAX => {
-                // A line between two tabs.
-                let (row, tabs) = (self.places.get_untracked().group(group)?, tabs(group));
-                let after = tabs.last().map_or(row.x0, |tab| tab.x1);
-                let x = tabs.get(index).map_or(after, |tab| tab.x0).clamp(row.x0 + 6.0, row.x1 - 6.0);
-                Some((target, Rect::new(x - 1.0, row.y0 + 6.0, x + 1.0, row.y0 + theme::STRIP - 6.0)))
-            }
-            _ => match before {
-                Some((same, _)) if same == target => before,
-                _ => Some((target, self.layout.with_untracked(|layout| layout.preview(tab, target, size))?)),
-            },
-        });
-        self.drag.set(Some(Drag { tab, at, aim }));
-        let is_new = |(target, _): &(Target, Rect)| before.is_none_or(|(before, _)| before != *target);
-        if let Some((Target::In(group, index), _)) = aim.filter(is_new)
-            && index != usize::MAX
-        {
-            // There can be more tabs than fit. Those at the pointer come into view, and
-            // the next ones after them if it stays.
-            let row = row(group);
-            [index.saturating_sub(1), index].iter().filter_map(|at| row.get(*at)).for_each(|tab| tab.scroll_to(None));
-            Timer::after(Duration::from_millis(120), move || {
-                if let Some(now) = self.drag.try_get_untracked().flatten().filter(|now| now.tab == tab) {
-                    self.drag_to(tab, now.at);
-                }
-            });
-        }
-    }
-
-    pub fn drop_tab(self) {
-        let Some(drag) = self.drag.get_untracked() else { return };
-        self.drag.set(None);
-        match drag.aim {
-            Some((target, _)) => self.move_tab(drag.tab, target),
-            None => self.return_keyboard(),
-        }
-    }
-
-    pub fn cancel_drag(self) {
-        if self.drag.get_untracked().is_some() {
-            self.drag.set(None);
-            self.return_keyboard();
-        }
-    }
-
     // Terminals
 
     pub fn terminals(self) -> Vec<Rc<Terminal>> {
@@ -763,7 +813,7 @@ impl App {
     /// The shell of one that waits for it.
     pub fn start_terminal(self, terminal: &Rc<Terminal>) {
         let Some(root) = self.roots.get_untracked().into_iter().find(|root| root.id == terminal.root) else { return };
-        let (folder, shell) = (terminal.folder.clone(), terminal.shell);
+        let (folder, shell) = (terminal.folder.get_untracked(), terminal.shell);
         self.open_terminal(Launch { root, folder, shell, shown: Shown::Here(terminal.clone()) });
     }
 
@@ -900,6 +950,15 @@ impl App {
         Effect::new(move |_| {
             self.layout.track();
             self.roots.track();
+            // A file can get another path without going anywhere else.
+            self.tabs.with(|tabs| {
+                for tab in tabs {
+                    match tab {
+                        Tab::File(file) => file.path.track(),
+                        Tab::Terminal(terminal) => terminal.folder.track(),
+                    }
+                }
+            });
             if !self.is_record_due.get_untracked() {
                 self.is_record_due.set(true);
                 Timer::after(Duration::from_secs(1), move || {
@@ -921,8 +980,8 @@ impl App {
         }
         let name = |id| {
             let (kind, path) = match self.tab(id)? {
-                Tab::File(file) => ("file", file.path.clone()),
-                Tab::Terminal(terminal) => ("terminal", terminal.folder.clone()),
+                Tab::File(file) => ("file", file.path.get_untracked()),
+                Tab::Terminal(terminal) => ("terminal", terminal.folder.get_untracked()),
             };
             Some(format!("{kind} {}", path.to_str().filter(|path| !path.contains(['\n', '\r']))?))
         };
@@ -978,7 +1037,7 @@ impl App {
                     }
                     "file" => {
                         let contents = files.remove(&path)?;
-                        Some(Tab::File(OpenFile::new(root.scope.create_child(), root.id, path.clone(), contents)))
+                        Some(Tab::File(OpenFile::new(self.scope.create_child(), root.id, path.clone(), contents)))
                     }
                     _ => None,
                 });
@@ -1005,6 +1064,12 @@ impl App {
 
     /// Close it, or ask first if something would be lost. Whether it was closed.
     pub fn close(self, closing: Closing) -> bool {
+        if closing == Closing::Window && self.is_busy_with_files() {
+            let why =
+                "The window stays open until the files are where they should go. Stop that first to close it now.";
+            self.notice.set(Some(why.into()));
+            return false;
+        }
         let is_meant = |tab: &Tab| match closing {
             Closing::Tab(id) => tab.id() == id,
             Closing::Root(id) => tab.root() == id,
@@ -1095,7 +1160,7 @@ impl App {
         }
     }
 
-    fn drop_tabs(self, dropped: impl Fn(&Tab) -> bool) {
+    pub fn drop_tabs(self, dropped: impl Fn(&Tab) -> bool) {
         let (gone, kept): (Vec<_>, Vec<_>) = self.tabs.get_untracked().into_iter().partition(dropped);
         if gone.is_empty() {
             return;

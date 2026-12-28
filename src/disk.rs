@@ -106,7 +106,7 @@ pub fn save(path: &Path, new: &Contents, expected: &Contents) -> Result<(), Trou
     check_unchanged(path, expected)?;
     // Renaming can replace a file that may not be written. Opening it cannot.
     File::options().write(true).open(path)?;
-    write_beside(path, new, || check_unchanged(path, expected))
+    write_beside(path, new, true, || check_unchanged(path, expected))
 }
 
 /// Write to a path the user chose in the save dialog, which has asked about
@@ -115,7 +115,7 @@ pub fn save_copy(target: &Path, contents: &Contents, original: &Path) -> Result<
     if fs::canonicalize(target).is_ok_and(|target| target == original) {
         return Err(Trouble::Failed("Choose another name. The copy cannot replace the file it is for.".into()));
     }
-    write_beside(target, contents, || Ok(()))
+    write_beside(target, contents, false, || Ok(()))
 }
 
 fn check_unchanged(path: &Path, expected: &Contents) -> Result<(), Trouble> {
@@ -124,7 +124,14 @@ fn check_unchanged(path: &Path, expected: &Contents) -> Result<(), Trouble> {
     if same { Ok(()) } else { Err(Trouble::Changed) }
 }
 
-fn write_beside(path: &Path, new: &Contents, ready: impl Fn() -> Result<(), Trouble>) -> Result<(), Trouble> {
+/// With `is_there` it only ever takes the place of a file. One that was moved away
+/// meanwhile must not appear again where it was.
+fn write_beside(
+    path: &Path,
+    new: &Contents,
+    is_there: bool,
+    ready: impl Fn() -> Result<(), Trouble>,
+) -> Result<(), Trouble> {
     // From here on the draft is ours. Without one there is nothing to clean up.
     let (draft, mut file) = create_draft(path)?;
     let mut is_replacing = false;
@@ -133,7 +140,7 @@ fn write_beside(path: &Path, new: &Contents, ready: impl Fn() -> Result<(), Trou
         file.sync_all()?;
         drop(file);
         ready()?;
-        is_replacing = path.exists();
+        is_replacing = is_there || path.exists();
         if is_replacing {
             replace(path, &draft)?
         } else {
@@ -142,8 +149,9 @@ fn write_beside(path: &Path, new: &Contents, ready: impl Fn() -> Result<(), Trou
         Ok(())
     };
     let written = write();
-    // Should Windows fail halfway, the draft is the only file there is.
-    if written.is_err() && (!is_replacing || path.exists()) {
+    // Should Windows fail halfway, the draft is the only file there is. Where there was
+    // nothing to replace, it did not begin.
+    if written.is_err() && (!is_replacing || written == Err(Trouble::Missing) || path.exists()) {
         let _ = fs::remove_file(&draft);
     }
     written
@@ -242,6 +250,13 @@ pub fn shown(path: &Path) -> String {
     }
 }
 
+/// Where a path leads after `from`, which it is or is in, has become `to`.
+pub fn moved(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let within = path.strip_prefix(from).ok()?;
+    // Joining nothing would add a separator.
+    Some(if within.as_os_str().is_empty() { to.to_owned() } else { to.join(within) })
+}
+
 pub fn name(path: &Path) -> String {
     path.file_name().map_or_else(|| shown(path), |name| name.to_string_lossy().into_owned())
 }
@@ -305,7 +320,7 @@ mod tests {
         let path = folder.path().join("a.rs");
         fs::write(&path, "old").unwrap();
         let old = load(&path).unwrap();
-        let result = write_beside(&path, &contents("mine", false), || {
+        let result = write_beside(&path, &contents("mine", false), true, || {
             fs::write(&path, "theirs")?;
             check_unchanged(&path, &old)
         });
@@ -329,7 +344,7 @@ mod tests {
         };
 
         // Neither by a save that fails after it wrote its own draft, nor by one that works.
-        let refused = write_beside(&path, &contents("mine", false), || {
+        let refused = write_beside(&path, &contents("mine", false), true, || {
             assert_eq!(fs::read_to_string(draft_path(&path, 2)).unwrap(), "mine");
             Err(Trouble::Changed)
         });
@@ -364,11 +379,11 @@ mod tests {
         let path = folder.path().join("a.rs");
         fs::write(&path, "old").unwrap();
         // While the first one has its draft, another one fails and a third one works.
-        write_beside(&path, &contents("first", false), || {
-            let second = write_beside(&path, &contents("second", false), || Err(Trouble::Changed));
+        write_beside(&path, &contents("first", false), true, || {
+            let second = write_beside(&path, &contents("second", false), true, || Err(Trouble::Changed));
             assert_eq!(second, Err(Trouble::Changed));
             assert_eq!(fs::read_to_string(&path).unwrap(), "old");
-            write_beside(&path, &contents("third", false), || Ok(()))?;
+            write_beside(&path, &contents("third", false), true, || Ok(()))?;
             assert_eq!(fs::read_to_string(&path).unwrap(), "third");
             Ok(())
         })
@@ -383,7 +398,7 @@ mod tests {
         let path = folder.path().join("a.rs");
         fs::write(&path, "old").unwrap();
         let old = load(&path).unwrap();
-        let result = write_beside(&path, &contents("mine", false), || {
+        let result = write_beside(&path, &contents("mine", false), true, || {
             fs::remove_file(&path)?;
             check_unchanged(&path, &old)
         });
@@ -507,6 +522,18 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn a_save_never_makes_a_file_that_was_moved_away() {
+        let folder = tempfile::tempdir().unwrap();
+        let (path, moved) = (folder.path().join("old.rs"), folder.path().join("new.rs"));
+        fs::write(&path, "old").unwrap();
+        // The last check saw it, and then it went.
+        let result = write_beside(&path, &contents("mine", false), true, || Ok(fs::rename(&path, &moved)?));
+        assert_eq!(result, Err(Trouble::Missing));
+        assert_eq!(fs::read_to_string(&moved).unwrap(), "old");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1, "no draft either");
+    }
+
     #[test]
     fn a_resolved_path_is_shown_as_people_write_it() {
         assert_eq!(shown(Path::new(r"\\?\C:\a\b")), r"C:\a\b");

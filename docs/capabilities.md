@@ -15,12 +15,34 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 | Reopening the last workspace, without starting a shell | Yes | Automated tests and the real window |
 | Several terminals anywhere in the work area, with PowerShell, Windows PowerShell, Command Prompt or Git Bash | Yes | Automated tests and the real window |
 | Command-line agents in a terminal | Claude Code | The real window, up to its prompt |
-| Creating, renaming, moving and searching files, dropping files from the desktop | Planned | |
+| Creating, renaming, copying, moving and recycling files and folders | Yes | Automated tests and the real window |
+| Dragging files within the explorer, to the work area and from File Explorer | Yes | Automated tests, the real window and real drags out of File Explorer |
+| Following what other programs change while you watch | Yes | Automated tests and the real window |
+| Going to a file by its name, and searching the text of all folders | Yes | Automated tests and the real window |
 | Git and GitHub | Planned | |
 
 ## What was checked
 
 Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test.
+
+### Files, search and changes from outside
+
+Checked on December 28, 2026 with three small repositories, and with 25,000 files for the search. The files on disk were compared before and after.
+
+- A folder was renamed around an open file with unsaved text. The text, its undo history and the tab stayed, saving wrote to the new place, and the old path did not come back.
+- Another case of the same letters, a name that starts with a dot, and another ending, with the icon that belongs to it. Names that Windows does not accept were explained.
+- A move within a folder, a copy with **Ctrl**, a copy between two folders with a name that was taken, and drags that were cancelled. **Delete** asked, and the file was in the Recycle Bin afterwards.
+- Real drags out of File Explorer: two files onto a row, a folder with what is in it, a taken name, a folder onto the empty work area, a file that belongs to no open folder, and **Esc**. What was dragged stayed as it was.
+- Copying and cutting files here and pasting them in File Explorer, and the other way around.
+- A file in use by another program was neither renamed, deleted nor copied, and each time a line said why. The other three files of its folder were copied. A read-only file was renamed and stayed read-only. A folder could not be dropped into itself.
+- A shell in the window renamed an open file and the folder around it, and the tab went along. It changed files with and without unsaved text. Unsaved text was kept, and saving over the other version was refused.
+- Two shells wrote without pause while files were copied, and stayed the same processes.
+- Dragging from a restricted to a trusted folder asked first. **Cancel** changed nothing.
+- A folder was removed right after a search in it had been cut short. No work went on. The automated tests remove one while the search runs.
+- A workspace was reopened after a folder had been renamed and another one deleted. What was gone was named, and nothing was made again.
+- Files dropped on an edge of a group opened beside it. A folder opened under the pointer, and the explorer scrolled at its edge.
+
+The scenarios below for docking, reopening, terminals, Git Bash, colors, files and the window were repeated with this version. Those with Claude Code were not. The automated tests repeat most of this without a window. They also cover junctions, a file that is too large for the Recycle Bin, another drive, a copy that is stopped, results of an older search that arrive late, and thousands of changes at once.
 
 ### Arranging the window
 
@@ -93,7 +115,22 @@ Release build on a laptop with an Intel Core i7-13620H, 16 GB of memory and an N
 
 A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time. Its working set was about 316 MB. With the terminals built in, again with the accents and icons, and again with the groups, all of this was the same within a few percent.
 
-Scrolling 400 steps through 5,000 files of 46 types, the window answered within 2 ms at worst, about as before each type had its icon. The program file has 26.8 MB. Arranging the window added 0.5 MB of that.
+On December 28 the version with file operations and search was started in turns with the one before, 16 times each. The first key was answered after 723 ms with it and 725 ms without (median). Watching the folders and the search add no measurable time to a start, and nothing to the processor time at rest.
+
+With 25,000 files in the open folders:
+
+| Measured | Median | Worst |
+| --- | --- | --- |
+| **Ctrl+P** to its list | 8 ms | 22 ms |
+| A letter in it to the new list | 13 ms | 19 ms |
+| The last letter of a search to the first lines, with the 150 ms it waits for more | 165 ms | 179 ms |
+| The same to the end of the search | 0.3 s | 0.4 s |
+| A file made or deleted by another program to the explorer showing it | 90 ms | 93 ms |
+| New text in an open file | 90 ms | 98 ms |
+
+A search over files that were made a moment before takes longer the first time, more than 1.5 s for 20,000. **Esc** ended one within 44 ms. When 5,000 files were made and deleted at once, the window answered within 5 ms at worst. It did so within 2 ms while 20,000 small files were copied, which took 9.7 s, against 8.9 s with `robocopy`. Removing the large folder gave back 14 of the 27 MB that the copy had added.
+
+Scrolling 400 steps through 5,000 files of 46 types, the window answered within 2 ms at worst, about as before each type had its icon. The program file has 30.7 MB. File operations, search and following changes added 3.9 MB of that.
 
 With several groups, in a window of 1720 × 960:
 
@@ -124,10 +161,23 @@ The increase stays, as it is the history of the four terminals. A full one takes
 **Files**
 
 - Only UTF-8 text up to 16 MB opens. Other encodings, binary files and files with old Mac line endings are declined.
-- Another program's change to a file or folder appears when you save, return to the window, switch tabs or press F5, not while you watch. Between the last look at the file and its replacement a change could be missed. That takes a moment.
+- Between the last look at a file and its replacement by a save, a change of another program could be missed. That takes a moment.
+- While a folder is open here, the folders around it cannot be renamed by any program. Windows does not allow that for a folder that is watched. A folder in which a terminal runs cannot be renamed or moved either.
+- Network drives may not tell of changes. **F5** and returning to the window work without that.
+- A name that is taken can be kept beside the other one or not at all. There is no way to replace a file.
+- Links and junctions are not copied, and a line says how many were left out. There is no undo for file operations. The Recycle Bin has what was deleted.
+- Moving to another drive copies first and then puts the original in the Recycle Bin. This computer has one drive, so only the automated tests have done that, with a stand-in for the other one.
+- Files from another program open in the work area only if they are in an open folder.
 - Reloading a version with different line endings starts a new undo history.
 - A file with several hard links is separated from the others when it is saved. While it is being saved, its new text is in a second file with the permissions of the folder.
 - If the computer stops during a save, a file with a name like `.name.1234-0.saving` can stay behind. The original is intact, and later saves leave that file alone.
+
+**Search**
+
+- It is for plain text, ignores the case of A to Z only, and cannot replace. It shows at most 5,000 lines. **Ctrl+P** looks at no more than 200,000 files.
+- Files in a folder that is ignored cannot be found, also when you want to. Binary files and those over 16 MB are left out.
+- The results do not follow later changes. Search again for that.
+- In a terminal, **Ctrl+P** and **Ctrl+Shift+F** go to the program. Use the buttons above the explorer or click somewhere else first.
 
 **Editing**
 

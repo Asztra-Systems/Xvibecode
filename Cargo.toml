@@ -24,16 +24,35 @@ alacritty_terminal = "0.26"
 # Windows it keeps four handles of every terminal that was closed.
 portable-pty = "0.9"
 
+# Tells of changes that others make in the open folders.
+notify = "9"
+# Goes through the files of a folder and leaves out what its ignore files name.
+ignore = "0.4"
+memchr = "2"
+# Puts files into the Recycle Bin, and leaves them alone when it cannot. Versions before
+# 5.4.1 delete for good on a drive without one.
+trash = "5.4.2"
+
 # Read the picture for the taskbar, and put the one for the title bar into an SVG.
 # Floem has both already.
 png = "0.18"
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
-# Replaces a file and keeps its permissions, leaves the current folder out of the
-# search for a library, and lets Ctrl+C work in every shell. The standard library
-# can do none of it.
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_LibraryLoader"] }
+# Replaces a file and keeps its permissions, moves and copies one without ever
+# replacing another, leaves the current folder out of the search for a library, lets
+# Ctrl+C work in every shell, and shows a file in File Explorer. The standard
+# library can do none of it.
+windows-sys = { version = "0.61", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
+# Files on the clipboard, as File Explorer puts them there. Floem has it already.
+clipboard-win = { version = "5", features = ["std"] }
 
 [target.'cfg(windows)'.build-dependencies]
 # Puts the icon into the program file.

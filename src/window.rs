@@ -16,26 +16,27 @@ use floem::style::{CursorStyle, FocusScope};
 use floem::text::FontWeight;
 use floem::ui_events::pointer::PointerButton;
 
-use crate::app::{App, Closing, Id, Launch, Question, Shown, Tab as Open};
-use crate::disk::{self, Trouble};
+use crate::app::{App, Ask, Closing, Id, Launch, Question, Shown, Tab as Open};
+use crate::disk::{self, Kind, Trouble};
+use crate::drag::{self, Aim, Held, To};
 use crate::editor::{self, OpenFile};
 use crate::frame::Menu;
 use crate::layout::{Key as Part, Side, Target};
 use crate::terminal::{State, Terminal};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, row_button, semibold, shortened};
-use crate::{explorer, find, frame, keys, screen};
+use crate::{arrange, explorer, find, frame, keys, quick, screen, search};
 
 /// How wide the explorer is at first, at least and at most.
 const EXPLORER: (f64, f64, f64) = (228.0, 180.0, 420.0);
-/// How far a tab is pulled before it comes along. A press is seldom quite still.
-const PULL: f64 = 6.0;
+/// How far something is pulled before it comes along. A press is seldom quite still.
+pub const PULL: f64 = 6.0;
 /// A group that is narrower than this needs its row for the tabs.
 const NARROW: f64 = 300.0;
 
 pub fn view(app: App) -> impl IntoView {
     let width = RwSignal::new(EXPLORER.0);
     let shows_folders = move || app.sidebar.get() && app.has_roots();
-    let sidebar = Stack::new().children(explorer::view(app)).style(move |s| {
+    let sidebar = Stack::new().children((explorer::view(app), search::view(app))).style(move |s| {
         let c = app.colors();
         s.apply(theme::pane(c, c.explorer))
             .width(width.get())
@@ -50,16 +51,16 @@ pub fn view(app: App) -> impl IntoView {
         .children((sidebar, grip, work(app)))
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(theme::GAP));
     let whole = Stack::vertical()
-        .children((frame::title_bar(app), panes, notice_bar(app), frame::status(app)))
-        .children((dragged(app), frame::menu(app), question(app)))
+        .children((frame::title_bar(app), panes, arrange::jobs_view(app), notice_bar(app), frame::status(app)))
+        .children((dragged(app), quick::view(app), frame::menu(app), question(app), landing(app)))
         .children(frame::edges(app));
     let id = whole.view_id();
     whole
         .window_title(move || match app.current_tab() {
             None => "Xvibecode".into(),
-            Some(Open::File(file)) => format!("{} - Xvibecode", disk::shown(&file.path)),
+            Some(Open::File(file)) => format!("{} - Xvibecode", disk::shown(&file.path.get())),
             Some(Open::Terminal(terminal)) => {
-                format!("{} - {} - Xvibecode", terminal.title.get(), disk::shown(&terminal.folder))
+                format!("{} - {} - Xvibecode", terminal.title.get(), disk::shown(&terminal.folder.get()))
             }
         })
         // The editor keeps every key it gets, so these are taken before it.
@@ -80,8 +81,9 @@ pub fn view(app: App) -> impl IntoView {
             listener::PointerUp,
             EventCallbackConfig { phases: Phases::CAPTURE_AND_TARGET },
             move |cx, _| {
-                let is_covered =
-                    app.question.with_untracked(Option::is_some) || app.menu.with_untracked(Option::is_some);
+                let is_covered = app.question.with_untracked(Option::is_some)
+                    || app.menu.with_untracked(Option::is_some)
+                    || app.quick.is_open.get_untracked();
                 if !is_covered && !cx.window_state.is_focus_within(id) {
                     app.return_keyboard();
                 }
@@ -94,20 +96,58 @@ pub fn view(app: App) -> impl IntoView {
             }
         })
         .on_event_cont(listener::WindowGainedFocus, move |_, _| app.look_again())
-        .on_event_cont(listener::WindowLostFocus, move |_, _| app.cancel_drag())
+        .on_event_with_config(
+            listener::KeyUp,
+            EventCallbackConfig { phases: Phases::CAPTURE_AND_TARGET },
+            move |_, released| {
+                app.drag_with(keys_down(&released.event, false));
+                EventPropagation::Continue
+            },
+        )
+        .on_event_cont(listener::FileDragEnter, move |_, entered| {
+            if app.drag.with_untracked(Option::is_none) {
+                app.receive(entered.paths.clone(), entered.position);
+            }
+        })
+        .on_event_cont(listener::FileDragLeave, move |_, _| app.cancel_visit())
+        .on_event_cont(listener::FileDragDrop, move |_, dropped| {
+            if let Some(drag) = app.drag.get_untracked().filter(|drag| matches!(drag.held, Held::Visitors(_))) {
+                app.drag_to(drag.held, dropped.position, Modifiers::empty());
+                app.drop_held();
+            }
+        })
+        .on_event_cont(listener::WindowLostFocus, move |_, _| {
+            // Files from another program come while that one is in use.
+            if app.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| !matches!(drag.held, Held::Visitors(_))))
+            {
+                app.cancel_drag();
+            }
+        })
         .on_event_cont(listener::WindowMaximizeChanged, move |_, is_maximized| app.maximized.set(*is_maximized))
         .on_event_cont(listener::ThemeChanged, move |_, theme| app.show_colors(*theme, app.accent.get_untracked()))
         .style(move |s| s.size_full().apply(theme::window(app.colors())))
+}
+
+/// Control and Shift as they are after this key.
+fn keys_down(key: &KeyboardEvent, is_down: bool) -> Modifiers {
+    let mut keys = key.modifiers & (Modifiers::CONTROL | Modifiers::SHIFT);
+    match key.key {
+        Key::Named(NamedKey::Control) => keys.set(Modifiers::CONTROL, is_down),
+        Key::Named(NamedKey::Shift) => keys.set(Modifiers::SHIFT, is_down),
+        _ => {}
+    }
+    keys
 }
 
 /// The keys that work wherever the keyboard is. Whether this was one.
 fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
     let (control, shift) = (Modifiers::CONTROL, Modifiers::SHIFT);
     if app.drag.with_untracked(Option::is_some) {
-        // No other key means anything while a tab is held.
+        // No other key means anything while something is held.
         if pressed.key == Key::Named(NamedKey::Escape) {
             app.cancel_drag();
         }
+        app.drag_with(keys_down(pressed, true));
         return true;
     }
     if app.question.with_untracked(Option::is_some) {
@@ -118,7 +158,7 @@ fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
         // The buttons of the question get the others.
         return is_escape;
     }
-    if app.menu.with_untracked(Option::is_some) {
+    if app.menu.with_untracked(Option::is_some) || app.quick.is_open.get_untracked() {
         return false;
     }
     match &pressed.key {
@@ -142,7 +182,11 @@ fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
         // The rest is for the shell.
         _ if app.terminal_in_use().is_some() => return false,
         Key::Named(NamedKey::F5) if pressed.modifiers.is_empty() => app.look_again(),
+        Key::Character(key) if pressed.modifiers == control | shift && key.eq_ignore_ascii_case("f") => {
+            app.search.open(app);
+        }
         Key::Character(key) if pressed.modifiers == control => match key.to_ascii_lowercase().as_str() {
+            "p" => app.quick.open(app),
             "s" => app.save(),
             "f" => {
                 if let Some(file) = app.active_file_untracked() {
@@ -275,34 +319,61 @@ fn divider(app: App, key: Part) -> impl IntoView {
     })
 }
 
-/// The tab that is held, and where it would go.
+/// What is held, and where it would go.
 fn dragged(app: App) -> impl IntoView {
-    let held = Memo::new(move |_| app.drag.with(|drag| drag.map(|drag| drag.tab)));
-    let aim = Memo::new(move |_| app.drag.with(|drag| drag.and_then(|drag| drag.aim)));
+    let held = Memo::new(move |_| app.drag.with(|drag| drag.as_ref().map(|drag| drag.held.clone())));
+    let aim = Memo::new(move |_| app.drag.with(|drag| drag.as_ref().and_then(|drag| drag.aim.clone())));
     let mark = Empty::new().style(move |s| {
-        let (Some((target, place)), Some(work)) = (aim.get(), app.work.get_untracked()) else { return s.hide() };
-        let (c, place) = (app.colors(), place + work.visual_rect_no_clip().origin().to_vec2());
-        let s = s.apply(at(place));
-        if matches!(target, Target::In(_, index) if index != usize::MAX) {
+        let Some(Aim { to, place }) = aim.get() else { return s.hide() };
+        let (c, s) = (app.colors(), s.apply(at(place)));
+        if matches!(to, To::Work(Target::In(_, index)) if index != usize::MAX) {
             return s.background(c.accent).border_radius(1.0);
         }
-        s.background(c.accent.with_alpha(0.16)).border(2.0).border_color(c.accent.with_alpha(0.75)).border_radius(12.0)
+        let round = if matches!(to, To::Folder(..)) { 7.0 } else { 12.0 };
+        s.background(c.accent.with_alpha(0.16)).border(2.0).border_color(c.accent.with_alpha(0.75)).border_radius(round)
     });
-    let name = move |id: Id| {
-        let open = app.tab(id)?;
-        let name = match &open {
-            Open::File(file) => disk::name(&file.path),
-            Open::Terminal(terminal) => terminal.title.get_untracked(),
+    let name = move |held: Held| {
+        let (sign, name) = match &held {
+            Held::Tab(id) => {
+                let open = app.tab(*id)?;
+                let name = match &open {
+                    Open::File(file) => disk::name(&file.path.get_untracked()),
+                    Open::Terminal(terminal) => terminal.title.get_untracked(),
+                };
+                (sign(app, &open), name)
+            }
+            Held::Files(paths) | Held::Visitors(paths) => {
+                let name = drag::name_of(paths);
+                let is_file = paths.len() == 1
+                    && app
+                        .tree
+                        .entry(&paths[0])
+                        .map_or(paths[0].extension().is_some(), |entry| entry.kind == Kind::File);
+                let of_file = name.clone();
+                let sign = match is_file {
+                    true => theme::file_icon(app, move || of_file.clone()).into_any(),
+                    false => icon(app, || icons::FOLDER, 16.0, |c| c.muted).into_any(),
+                };
+                (sign, name)
+            }
         };
-        let label = Label::new(name).style(|s| s.apply(semibold()).apply(shortened()));
-        Some(Stack::horizontal().children((sign(app, &open), label)).style(move |s| {
-            let at = app.drag.with(|drag| drag.map_or(Point::ZERO, |drag| drag.at));
+        let wide = if matches!(held, Held::Tab(_)) { 200.0 } else { 420.0 };
+        // Windows draws a sign of its own right below the pointer.
+        let below = if matches!(held, Held::Visitors(_)) { 40.0 } else { 14.0 };
+        let label = Label::new(name).style(|s| s.apply(semibold()).apply(shortened()).max_width(200.0));
+        let says =
+            Memo::new(move |_| app.drag.with(|drag| drag.as_ref().map(|drag| app.drag_says(drag)).unwrap_or_default()));
+        let what = Label::new(move || says.get()).style(move |s| {
+            s.apply(shortened()).color(app.colors().muted).apply_if(says.with(String::is_empty), |s| s.hide())
+        });
+        Some(Stack::horizontal().children((sign, label, what)).style(move |s| {
+            let at = app.drag.with(|drag| drag.as_ref().map_or(Point::ZERO, |drag| drag.at));
             // Beside the pointer, and all of it in the window.
-            let (window, wide) = (app.window_size(), 200.0);
+            let window = app.window_size();
             s.apply(theme::raised(app.colors()))
                 .absolute()
                 .inset_left((at.x + 12.0).min(window.width - wide).max(0.0))
-                .inset_top((at.y + 14.0).min(window.height - 32.0).max(0.0))
+                .inset_top((at.y + below).min(window.height - 32.0).max(0.0))
                 .max_width(wide)
                 .height(30.0)
                 .gap(8.0)
@@ -316,6 +387,21 @@ fn dragged(app: App) -> impl IntoView {
     Stack::new().children((mark, name)).style(move |s| {
         s.absolute().inset(0.0).z_index(4).pointer_events_none().apply_if(held.get().is_none(), |s| s.hide())
     })
+}
+
+/// Over everything while another program holds files here. Only what is right below them
+/// hears how they are moved, so this is.
+fn landing(app: App) -> impl IntoView {
+    let is_over = Memo::new(move |_| {
+        app.drag.with(|drag| drag.as_ref().is_some_and(|drag| matches!(drag.held, Held::Visitors(_))))
+    });
+    Empty::new()
+        .on_event_cont(listener::FileDragMove, move |_, moved| {
+            if let Some(drag) = app.drag.get_untracked() {
+                app.drag_to(drag.held, moved.position, Modifiers::empty());
+            }
+        })
+        .style(move |s| s.absolute().inset(0.0).z_index(20).apply_if(!is_over.get(), |s| s.hide()))
 }
 
 /// The gap between two panes, which are beside each other in a row. All of it can be
@@ -465,7 +551,8 @@ fn place(app: App, terminal: &Terminal) -> String {
         let paths: Vec<_> = roots.iter().map(|root| root.path.clone()).collect();
         let Some(at) = roots.iter().position(|root| root.id == terminal.root) else { return String::new() };
         let root = PathBuf::from(&disk::hints(&paths)[at]).join(disk::name(&paths[at]));
-        let within = terminal.folder.strip_prefix(&paths[at]).unwrap_or(&terminal.folder);
+        let folder = terminal.folder.get();
+        let within = folder.strip_prefix(&paths[at]).unwrap_or(&folder);
         disk::shown(&root.join(within).components().collect::<PathBuf>())
     })
 }
@@ -473,7 +560,7 @@ fn place(app: App, terminal: &Terminal) -> String {
 /// As much of the path of a file as tells it from the others that are open.
 fn hint(app: App, file: &OpenFile) -> String {
     let files: Vec<_> = app.tabs.get().into_iter().filter_map(Open::file).collect();
-    let paths: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
+    let paths: Vec<_> = files.iter().map(|file| file.path.get()).collect();
     let at = files.iter().position(|other| other.id == file.id);
     at.map(|at| disk::hints(&paths).swap_remove(at)).unwrap_or_default()
 }
@@ -481,7 +568,10 @@ fn hint(app: App, file: &OpenFile) -> String {
 /// The icon of what is in a tab.
 fn sign(app: App, open: &Open) -> Box<dyn View> {
     match open {
-        Open::File(file) => theme::file_icon(app, &disk::name(&file.path)).into_any(),
+        Open::File(file) => {
+            let path = file.path;
+            theme::file_icon(app, move || disk::name(&path.get())).into_any()
+        }
         Open::Terminal(_) => icon(app, || icons::TERMINAL, 15.0, |c| c.muted).into_any(),
     }
 }
@@ -490,7 +580,7 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
     let id = open.id();
     let (named, hinted, marked, told) = (open.clone(), open.clone(), open.clone(), open.clone());
     let name = Memo::new(move |_| match &named {
-        Open::File(file) => disk::name(&file.path),
+        Open::File(file) => disk::name(&file.path.get()),
         Open::Terminal(terminal) => terminal.title.get(),
     });
     let hint = Memo::new(move |_| match &hinted {
@@ -505,8 +595,8 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
     });
     let is_unsaved = Memo::new(move |_| matches!(&marked, Open::File(file) if file.unsaved.get()));
     let path = move || match &told {
-        Open::File(file) => disk::shown(&file.path),
-        Open::Terminal(terminal) => format!("{}\n{}", terminal.title.get(), disk::shown(&terminal.folder)),
+        Open::File(file) => disk::shown(&file.path.get()),
+        Open::Terminal(terminal) => format!("{}\n{}", terminal.title.get(), disk::shown(&terminal.folder.get())),
     };
     let sign = sign(app, &open);
     let front = front_of(app, key);
@@ -578,15 +668,15 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
         })
         .on_event_cont(listener::DragStart, move |_, drag| {
             pulled.set(true);
-            app.drag_to(id, in_window(drag.current_state.logical_point()));
+            app.drag_to(Held::Tab(id), in_window(drag.current_state.logical_point()), Modifiers::empty());
         })
         .on_event_cont(listener::DragMove, move |_, drag| {
             // It can have been cancelled since.
             if app.drag.with_untracked(Option::is_some) {
-                app.drag_to(id, in_window(drag.current_state.logical_point()));
+                app.drag_to(Held::Tab(id), in_window(drag.current_state.logical_point()), Modifiers::empty());
             }
         })
-        .on_event_cont(listener::DragEnd, move |_, _| app.drop_tab())
+        .on_event_cont(listener::DragEnd, move |_, _| app.drop_held())
         .on_event_cont(listener::DragCancel, move |_, _| app.cancel_drag())
         .on_event_cont(listener::PointerDown, move |cx, press| match press.button {
             Some(PointerButton::Primary) => {
@@ -677,7 +767,7 @@ fn start(app: App) -> impl IntoView {
 /// What went wrong with a file. Its edits are safe in the editor.
 fn trouble_bar(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     let bar = move |(file, trouble): (Rc<OpenFile>, Trouble)| {
-        let name = disk::name(&file.path);
+        let name = disk::name(&file.path.get());
         let is_changed = trouble == Trouble::Changed;
         let message = match trouble {
             Trouble::Changed => format!("{name} changed on disk. Your version is kept here and was not saved."),
@@ -744,7 +834,7 @@ fn question(app: App) -> impl IntoView {
     let ask = move |question: Question| {
         let cancel = move |label| button(app, label, Weight::Quiet, move || app.cancel_question());
         // Someone who types on for a terminal must not have given trust with that.
-        let is_careful = matches!(question, Question::Trust(_));
+        let is_careful = matches!(question, Question::Trust(_) | Question::Ask(Ask { is_careful: true, .. }));
         let (what, details, buttons) = match question {
             Question::Close { closing, files, terminals } => about_closing(app, closing, &files, &terminals),
             Question::Trust(launch) => {
@@ -757,6 +847,15 @@ fn question(app: App) -> impl IntoView {
                 details += "Whatever runs in it can do all that you can, also outside of this folder. Without trust nothing starts.";
                 let open = button(app, "Trust and Open", Weight::Primary, move || app.trust_and_open(launch.clone()));
                 (what, details, vec![cancel("Cancel"), open])
+            }
+            Question::Ask(Ask { what, details, choices, .. }) => {
+                let choice = |(label, weight, action): (&'static str, Weight, Rc<dyn Fn()>)| {
+                    button(app, label, weight, move || {
+                        app.cancel_question();
+                        action();
+                    })
+                };
+                (what, details, [cancel("Cancel")].into_iter().chain(choices.into_iter().map(choice)).collect())
             }
             Question::Paste(terminal, text) => {
                 let what = format!("Paste {} lines?", text.trim_end().lines().count());
@@ -816,7 +915,7 @@ fn about_closing(
     };
     let changes = match files {
         [] => String::new(),
-        [file] => format!("the changes to {}", disk::name(&file.path)),
+        [file] => format!("the changes to {}", disk::name(&file.path.get_untracked())),
         _ => format!("the changes to {} files", files.len()),
     };
     let what = match (files, terminals, closing) {
@@ -825,12 +924,10 @@ fn about_closing(
         (_, [], _) => format!("Save {changes}?"),
         _ => format!("Save {changes} and end {running}?"),
     };
-    let mut details: Vec<_> = files.iter().map(|file| disk::shown(&file.path)).collect();
-    details.extend(
-        terminals
-            .iter()
-            .map(|terminal| format!("{} in {}", terminal.title.get_untracked(), disk::shown(&terminal.folder))),
-    );
+    let mut details: Vec<_> = files.iter().map(|file| disk::shown(&file.path.get_untracked())).collect();
+    details.extend(terminals.iter().map(|terminal| {
+        format!("{} in {}", terminal.title.get_untracked(), disk::shown(&terminal.folder.get_untracked()))
+    }));
     if let Closing::Terminals(_) = closing {
         details.push(
             "\nNo more terminals can start in this folder. Restricting it does not confine what already runs.".into(),

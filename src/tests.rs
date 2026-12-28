@@ -24,12 +24,17 @@ use tempfile::TempDir;
 
 use crate::app::{App, Closing, Question, Root, Shown};
 use crate::disk::{self, Trouble};
+use crate::drag::{Aim, To};
 use crate::editor::OpenFile;
 use crate::layout::{Layout, Side, Target};
 use crate::prefs::Prefs;
 use crate::terminal::{State, Terminal, shells};
 use crate::theme::ACCENTS;
 use crate::window;
+
+mod explorer;
+mod finding;
+mod watch;
 
 const CONTROL: Modifiers = Modifiers::CONTROL;
 
@@ -42,6 +47,13 @@ struct Test {
 impl Test {
     /// `left/app` and `right/app`, each with its own `src/main.rs`, both open.
     fn new() -> Self {
+        let mut test = Self::with_folders();
+        test.open(&["left/app", "right/app"]);
+        test
+    }
+
+    /// The same before they are open.
+    fn with_folders() -> Self {
         let folder = tempfile::tempdir().unwrap();
         for side in ["left", "right"] {
             let app = folder.path().join(side).join("app");
@@ -50,9 +62,7 @@ impl Test {
             fs::write(app.join("src/main.rs"), format!("// {side}\nfn main() {{}}\n")).unwrap();
             fs::write(app.join("notes é ✓.txt"), format!("{side}\r\nnotes\r\n")).unwrap();
         }
-        let mut test = Self::over(folder);
-        test.open(&["left/app", "right/app"]);
-        test
+        Self::over(folder)
     }
 
     fn over(folder: TempDir) -> Self {
@@ -562,7 +572,7 @@ fn the_tree_is_used_from_the_keyboard() {
     key(&mut test, NamedKey::ArrowDown);
     key(&mut test, NamedKey::Enter);
     let file = test.app.active_file_untracked().expect("Enter opens the file");
-    assert_eq!(file.path, src.join("main.rs"));
+    assert_eq!(file.path.get_untracked(), src.join("main.rs"));
     test.write("x");
     assert!(unsaved(&file), "and the keyboard goes with it");
 }
@@ -755,7 +765,7 @@ fn nothing_starts_in_a_folder_that_is_not_trusted() {
     test.settle();
     assert_eq!(root.trust.get_untracked(), Some(true));
     let [terminal] = &test.app.terminals()[..] else { panic!("no terminal") };
-    assert_eq!(terminal.folder, folder);
+    assert_eq!(terminal.folder.get_untracked(), folder);
     assert_eq!(test.root("right/app").trust.get_untracked(), None);
 }
 
@@ -775,6 +785,9 @@ fn a_question_takes_the_keyboard_from_the_shell() {
     test.window.secondary_click(60.0, 101.0);
     test.settle();
     assert!(test.app.menu.with_untracked(Option::is_some));
+    // After what makes a file and a folder.
+    test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
+    test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
     test.key(Key::Named(NamedKey::Enter), Modifiers::default());
     assert!(test.is_asked());
     test.key(Key::Named(NamedKey::Tab), Modifiers::default());
@@ -1255,7 +1268,7 @@ fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
     let aim = |test: &Test| test.app.drag.get_untracked().and_then(|drag| drag.aim);
     // Escape, and nothing that is typed before it arrives anywhere.
     test.pull(left.id, test.side(right.id, Side::Right));
-    assert!(matches!(aim(&test), Some((Target::Beside(_, Side::Right), _))));
+    assert!(matches!(aim(&test), Some(Aim { to: To::Work(Target::Beside(_, Side::Right)), .. })));
     test.write("x");
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
     assert!(test.app.drag.get_untracked().is_none());
@@ -1450,7 +1463,7 @@ fn a_workspace_opens_again_where_it_was_and_starts_nothing() {
     assert_eq!(test.root("right/app").trust.get_untracked(), Some(false));
     assert!(test.notice().contains("gone.txt"), "{}", test.notice());
     let left = test.app.active_file_untracked().expect("the file that was in use");
-    assert!(left.path.ends_with("left/app/src/main.rs") && text(&left).starts_with("// left"));
+    assert!(left.path.get_untracked().ends_with("left/app/src/main.rs") && text(&left).starts_with("// left"));
     let [waiting] = &test.app.terminals()[..] else { panic!("no terminal") };
     let waiting = waiting.clone();
     assert_eq!(waiting.state.get_untracked(), State::Waiting);

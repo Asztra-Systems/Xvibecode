@@ -23,7 +23,7 @@ pub const FOOTER: f64 = 26.0;
 pub const GAP: f64 = 8.0;
 
 /// What the packaged font lacks comes from the system's own.
-const INTERFACE: &str = "IBM Plex Sans, Segoe UI, Segoe UI Symbol, sans-serif";
+pub const INTERFACE: &str = "IBM Plex Sans, Segoe UI, Segoe UI Symbol, sans-serif";
 pub const CODE: &str = "Cascadia Code, Cascadia Mono, Consolas, monospace";
 /// Without ligatures, as each character has a place of its own. The signs that
 /// programs like to draw with are only in the font for symbols.
@@ -431,6 +431,7 @@ pub mod icons {
         CLOSE "x"
         DOWN "chevron-down"
         DOWN_TO "arrow-down-to-line"
+        FILE_ADD "file-plus"
         FOLDER "folder"
         FOLDER_ADD "folder-plus"
         FOLDER_OPEN "folder-open"
@@ -438,12 +439,13 @@ pub mod icons {
         MAXIMIZE "square"
         MINIMIZE "minus"
         MOON "moon"
+        MORE "ellipsis"
         PANEL "panel-bottom"
         PLUS "plus"
-        REFRESH "refresh-cw"
         REOPEN "history"
         RESTORE "copy"
         RIGHT "chevron-right"
+        SEARCH "search"
         SIDEBAR "panel-left"
         SUN "sun"
         TERMINAL "square-terminal"
@@ -468,11 +470,10 @@ pub fn icon(
     })
 }
 
-/// What kind of file this is, by its name. The picture keeps its own colors, and most
-/// are the same in both themes.
-pub fn file_icon(app: App, name: &str) -> impl IntoView {
-    let icon = file_icons::lookup(name);
-    Svg::new(move || icon.svg(app.theme.get() == Theme::Light))
+/// What kind of file this is, by its name, also after that changes. The picture keeps its
+/// own colors, and most are the same in both themes.
+pub fn file_icon(app: App, name: impl Fn() -> String + 'static) -> impl IntoView {
+    Svg::new(move || file_icons::lookup(&name()).svg(app.theme.get() == Theme::Light))
         .style(|s| s.size(16.0, 16.0).flex_shrink(0.0).overflow_x(Overflow::Hidden).overflow_y(Overflow::Hidden))
 }
 

@@ -202,8 +202,8 @@ pub enum State {
 pub struct Terminal {
     pub id: Id,
     pub root: Id,
-    /// Where the shell was started. It may be somewhere else by now.
-    pub folder: PathBuf,
+    /// Where the shell was started, or will be. It may be somewhere else by now.
+    pub folder: RwSignal<PathBuf>,
     pub shell: &'static Shell,
     /// Ends when the terminal is closed.
     scope: Scope,
@@ -241,7 +241,7 @@ impl Terminal {
         let terminal = Rc::new(Self {
             id: next_id(),
             root,
-            folder,
+            folder: scope.create_rw_signal(folder),
             shell,
             scope,
             title: scope.create_rw_signal(shell.name.clone()),
@@ -304,7 +304,7 @@ impl Terminal {
         self.state.set(State::Running);
         let (state, name) = (self.state, self.shell.name.clone());
         let ended = self.scope.create_sender(move |how| state.set(State::Ended(how)));
-        let (shell, folder) = (self.shell, self.folder.clone());
+        let (shell, folder) = (self.shell, self.folder.get_untracked());
         let (grid, shared) = (self.grid.clone(), self.shared.clone());
         thread::spawn(move || {
             ended(match run(shell, &folder, grid, &shared, waiting) {

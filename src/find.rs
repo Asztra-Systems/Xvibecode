@@ -76,15 +76,8 @@ impl Find {
     /// Open the bar with what is selected, if that is part of a line.
     pub fn open(&self, app: App) {
         let Some(file) = self.file.upgrade() else { return };
-        let text = file.text();
         // Otherwise with what was looked for last, here or in another file.
-        self.query.set(app.wanted.get_untracked());
-        if let Some((start, end)) = file.selected().filter(|(start, end)| start < end && end - start < 200) {
-            let selected = text.slice_to_cow(start..end);
-            if !selected.contains('\n') {
-                self.query.set(selected.into_owned());
-            }
-        }
+        self.query.set(file.selected_words().unwrap_or(app.wanted.get_untracked()));
         self.is_open.set(true);
         let input = self.input;
         Timer::next_frame(move || {

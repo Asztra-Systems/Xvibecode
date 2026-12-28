@@ -3,20 +3,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod arrange;
+mod clip;
 mod disk;
+mod drag;
 mod editor;
 mod explorer;
 mod file_icons;
+mod files;
 mod find;
 mod frame;
 mod keys;
 mod layout;
 mod prefs;
+mod quick;
 mod screen;
+mod search;
 mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod walk;
+mod watch;
 mod window;
 
 use std::io::Cursor;
@@ -45,6 +53,7 @@ fn main() {
     }
     let view = move |window| {
         let app = app::App::new(window, prefs);
+        app.start_watching();
         if !folders.is_empty() {
             app.open_folders(folders);
         }

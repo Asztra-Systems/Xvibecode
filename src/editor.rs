@@ -19,7 +19,7 @@ use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::text::{Document, SimpleStyling, WrapMethod};
 use floem::views::editor::text_document::TextDocument;
 
-use crate::app::{App, Id, background, next_id};
+use crate::app::{App, Id, Place, background, next_id};
 use crate::disk::{self, Contents, Trouble};
 use crate::find::Find;
 use crate::theme;
@@ -31,9 +31,9 @@ type OnSaved = Box<dyn FnOnce(bool)>;
 
 pub struct OpenFile {
     pub id: Id,
-    pub root: Id,
-    /// Resolved, so one file has one path.
-    pub path: PathBuf,
+    pub root: RwSignal<Id>,
+    /// Resolved, so one file has one path. It follows when the file is moved.
+    pub path: RwSignal<PathBuf>,
     /// Ends when the file is closed, and with it whatever is still on its way.
     scope: Scope,
     /// The document outlives every view of it.
@@ -56,8 +56,14 @@ pub struct OpenFile {
     saving: Cell<bool>,
     /// Told whether the text is on disk once no save is running.
     waiting: RefCell<Vec<OnSaved>>,
-    /// Another save was asked for while one was running.
+    /// Another save was asked for while one was running, or while the file was held.
     save_again: Cell<bool>,
+    /// How many are about to move the file. Until they are done nothing reads or writes it.
+    held: Cell<usize>,
+    /// Those of them that wait for a save to end.
+    after_save: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// How often it could not be read in a row.
+    failures: Cell<u32>,
 }
 
 impl OpenFile {
@@ -65,8 +71,8 @@ impl OpenFile {
         let document = scope.enter(|| Rc::new(TextDocument::new(scope, disk.text.clone())));
         let file = Rc::new_cyclic(|file| Self {
             id: next_id(),
-            root,
-            path,
+            root: scope.create_rw_signal(root),
+            path: scope.create_rw_signal(path),
             scope,
             document: scope.create_rw_signal(document),
             editor: RefCell::default(),
@@ -81,6 +87,9 @@ impl OpenFile {
             saving: Cell::default(),
             waiting: RefCell::default(),
             save_again: Cell::default(),
+            held: Cell::default(),
+            after_save: RefCell::default(),
+            failures: Cell::default(),
         });
         file.follow_edits();
         file
@@ -119,6 +128,8 @@ impl OpenFile {
     pub fn close(&self) {
         self.editor.take();
         self.scope.dispose();
+        // The answer to a save will not come any more, and nobody has to wait for it.
+        self.go_on();
     }
 
     pub fn focus(&self) {
@@ -176,7 +187,7 @@ impl OpenFile {
     /// Write the text as it is now. `then` is told whether it is on disk.
     pub fn save(self: &Rc<Self>, then: impl FnOnce(bool) + 'static) {
         self.waiting.borrow_mut().push(Box::new(then));
-        if self.saving.get() {
+        if self.saving.get() || self.held.get() > 0 {
             self.save_again.set(true);
         } else {
             self.begin_save();
@@ -186,7 +197,7 @@ impl OpenFile {
     fn begin_save(self: &Rc<Self>) {
         self.saving.set(true);
         self.save_again.set(false);
-        let (path, expected) = (self.path.clone(), self.disk.borrow().clone());
+        let (path, expected) = (self.path.get_untracked(), self.disk.borrow().clone());
         let new = Contents { text: self.text(), bom: expected.bom };
         let file = self.clone();
         // What was written comes back with the answer. An edit made since then
@@ -205,6 +216,11 @@ impl OpenFile {
                 self.compare();
             }
         }
+        self.go_on();
+        if self.held.get() > 0 && self.save_again.get() {
+            // The release takes care of it.
+            return;
+        }
         if succeeded && self.save_again.get() && self.unsaved.get_untracked() {
             return self.begin_save();
         }
@@ -213,9 +229,55 @@ impl OpenFile {
         }
     }
 
+    /// Keep this from reading and writing its file, which is about to be moved. `then` is
+    /// called once a save that runs already has ended. Each hold needs a [`Self::release`].
+    pub fn hold(&self, then: impl FnOnce() + 'static) {
+        self.held.set(self.held.get() + 1);
+        self.after_save.borrow_mut().push(Box::new(then));
+        if !self.saving.get() {
+            self.go_on();
+        }
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held.get() > 0
+    }
+
+    fn go_on(&self) {
+        for then in self.after_save.take() {
+            then();
+        }
+    }
+
+    /// Go on with the file, at its new place if it has one. A save that was asked for
+    /// meanwhile goes there.
+    pub fn release(self: &Rc<Self>, place: Option<(PathBuf, Id)>) {
+        if let Some((path, root)) = place {
+            self.path.set(path);
+            self.root.set(root);
+        }
+        self.held.set(self.held.get() - 1);
+        if self.held.get() > 0 {
+            return;
+        }
+        // What was read before is about the place it had.
+        self.version.set(self.version.get() + 1);
+        if self.save_again.get() && !self.waiting.borrow().is_empty() {
+            self.begin_save();
+        } else {
+            self.look_at_disk();
+        }
+    }
+
+    /// The version that is on disk, as far as this knows.
+    pub fn known(&self) -> Contents {
+        self.disk.borrow().clone()
+    }
+
     /// Write the text to another path. The file and its trouble stay as they are.
     pub fn save_copy(self: &Rc<Self>, target: PathBuf, then: impl FnOnce(Result<(), Trouble>) + 'static) {
-        let (contents, original) = (Contents { text: self.text(), bom: self.disk.borrow().bom }, self.path.clone());
+        let (contents, original) =
+            (Contents { text: self.text(), bom: self.disk.borrow().bom }, self.path.get_untracked());
         let file = self.clone();
         background(
             self.scope,
@@ -230,7 +292,17 @@ impl OpenFile {
 
     /// See whether something else wrote the file. One without edits follows.
     pub fn look_at_disk(self: &Rc<Self>) {
-        self.read_disk(|file, found| match found {
+        self.read_disk(|file, found| {
+            if found.is_ok() {
+                file.failures.set(0);
+            }
+            file.compare_with(found);
+        });
+    }
+
+    fn compare_with(self: &Rc<Self>, found: Result<Contents, Trouble>) {
+        let file = self;
+        match found {
             Ok(found) if found == *file.disk.borrow() => {
                 // It may have been away for a while.
                 let is_elsewhere = |trouble: &Option<_>| matches!(trouble, Some(Trouble::Changed | Trouble::Missing));
@@ -240,15 +312,27 @@ impl OpenFile {
                 }
             }
             Ok(found) if disk::same_text(&found.text, &file.text()) => file.settle(found),
-            Ok(found) if !file.unsaved.get_untracked() => file.show(found),
+            // One that was gone counts as unsaved, but there may be no edit to lose.
+            Ok(found) if disk::same_text(&file.text(), &file.disk.borrow().text) => file.show(found),
             Ok(_) => file.trouble.set(Some(Trouble::Changed)),
             Err(Trouble::Missing) => {
                 file.trouble.set(Some(Trouble::Missing));
                 file.compare();
             }
-            // It cannot be read just now. A save will say what is wrong.
+            // Whoever writes it can keep others out for a moment. After that a save will
+            // say what is wrong.
+            Err(_) if file.failures.get() < 5 => {
+                file.failures.set(file.failures.get() + 1);
+                let file = Rc::downgrade(file);
+                Timer::after(Duration::from_millis(300), move || {
+                    let file = file.upgrade().filter(|file| file.path.try_get_untracked().is_some());
+                    if let Some(file) = file {
+                        file.look_at_disk();
+                    }
+                });
+            }
             Err(_) => {}
-        });
+        }
     }
 
     /// Take the version on disk instead of the edits.
@@ -260,16 +344,16 @@ impl OpenFile {
     }
 
     fn read_disk(self: &Rc<Self>, then: impl FnOnce(&Rc<Self>, Result<Contents, Trouble>) + 'static) {
-        if self.saving.get() {
+        if self.saving.get() || self.held.get() > 0 {
             return;
         }
-        let (file, path, version) = (self.clone(), self.path.clone(), self.version.get());
+        let (file, path, version) = (self.clone(), self.path.get_untracked(), self.version.get());
         background(
             self.scope,
             move || disk::load(&path),
             move |found| {
                 // A save since then knows better.
-                if !file.saving.get() && file.version.get() == version {
+                if !file.saving.get() && file.held.get() == 0 && file.version.get() == version {
                     then(&file, found);
                 }
             },
@@ -312,6 +396,28 @@ impl OpenFile {
             let selection = Selection::region(start, end, CursorAffinity::Backward);
             editor.cursor.set(Cursor::new(CursorMode::Insert(selection), None, None));
         }
+    }
+
+    /// Select a match, or go to its line if the text is a different one by now.
+    pub fn go_to(&self, place: &Place) {
+        let (text, end) = (self.text(), place.start + place.wanted.len());
+        let is_there = end <= text.len()
+            && text.is_codepoint_boundary(place.start)
+            && text.is_codepoint_boundary(end)
+            && text.slice_to_cow(place.start..end).eq_ignore_ascii_case(&place.wanted);
+        if is_there {
+            return self.select(place.start, end);
+        }
+        let last = text.line_of_offset(text.len());
+        let start = text.offset_of_line((place.line - 1).min(last));
+        self.select(start, start);
+    }
+
+    /// What is selected, if that is part of a line and short enough to look for.
+    pub fn selected_words(&self) -> Option<String> {
+        let (start, end) = self.selected().filter(|(start, end)| start < end && end - start < 200)?;
+        let selected = self.text().slice_to_cow(start..end).into_owned();
+        (!selected.contains('\n')).then_some(selected)
     }
 
     /// The selection from its start to its end, followed as it changes.
@@ -387,14 +493,20 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     });
     file.editor.replace(Some(editor.editor().clone()));
     editor.editor().cx.get().enter(|| file.hold_scroll(editor.editor()));
-    let (id, focused) = (file.id, editor.editor().editor_view_id);
+    let (id, focused, path) = (file.id, editor.editor().editor_view_id, file.path);
     editor
         .on_event_cont(listener::FocusGained, move |_, _| {
             if let Some(view) = focused.get_untracked() {
                 app.has_keyboard(id, view);
             }
         })
-        .accessible_label(disk::name(&file.path))
+        // The line numbers belong to it as well.
+        .on_event_cont(listener::PointerDown, move |_, _| {
+            if let Some(view) = focused.get_untracked() {
+                view.request_focus();
+            }
+        })
+        .semantics(move |node| node.set_label(disk::name(&path.get())))
         .style(move |s| s.size_full().color(app.colors().text))
 }
 

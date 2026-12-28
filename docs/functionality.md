@@ -24,26 +24,79 @@ Trusting one folder leaves the others alone. To change your mind, click **Truste
 
 A folder is read when you open it, and never what is below it. Folders come first. Files that start with a dot are shown and Git's own `.git` folder is not. Links and junctions are shown but not followed. If a folder cannot be read, the reason appears under it.
 
-Drag the grip beside the explorer to resize it. It is read again when you return to the window, press **F5** or click the round arrows above it.
+Drag the grip beside the explorer to resize it. It follows [what other programs do](#when-another-program-changes-something) while you watch. **F5** reads everything that is open again.
+
+The buttons above it [search](#find-a-file-or-text) the folders, make a file, add a folder and open a menu for everything else. **Collapse All** in there closes the folders. **Reveal Active File** opens them down to the file you are in.
 
 The icon of a file, here and on its tab, goes by its name alone: `Cargo.toml` has that of Rust and `config.toml` that of TOML. It does not say whether Xvibecode can open the file. A name that is not known has a plain one. Nothing is read or looked up for it.
 
-A filled row is the file you used last. An outline shows the row that the keys act on while the explorer has the keyboard. Point at a name to see the whole path.
+A filled row is the file you used last. An outline shows the row that the keys act on while the explorer has the keyboard. Rows you have chosen together are filled more strongly. Point at a name to see the whole path.
+
+**One click** on a file shows it and leaves the keyboard in the explorer, so **F2** and **Del** mean the file. **Two clicks** or **Enter** go on into its text.
+
+## Arrange files
+
+Right-click a file, a folder or one of the headings for what can be done with it. The same is there with the keys while the explorer has the keyboard.
+
+- **New File** and **New Folder** ask for the name right in the explorer. The button above it makes a file in the folder you are in.
+- **Rename** or **F2** selects the name up to its ending. **Enter** or a click elsewhere takes the new name, and **Esc** leaves the old one. What Windows does not accept is said below the name. Only the case of a letter can be changed too, and names keep their endings and dots as you type them.
+- **Cut**, **Copy** and **Paste** work with File Explorer in both directions. What is cut stays where it is until you paste it. **Esc** takes that back.
+- **Delete** or **Del** asks, and then moves to the Recycle Bin. What cannot go there, because it is in use or too large, stays where it is. Nothing is ever deleted for good.
+- **Copy Path** and **Copy Relative Path**, which starts at the opened folder.
+- **Reveal in File Explorer** shows it there. **Open Terminal Here** starts a terminal in the folder.
+
+To choose several, click them with **Ctrl**, or the first and the last with **Shift**. **Shift** with the arrow keys and **Ctrl+A** do it from the keyboard. A menu, a key or a drag then concerns all of them. **Esc** goes back to one.
+
+**Remove Folder from Window** on a heading only takes the folder out of the window. An opened folder itself cannot be renamed, moved or deleted here.
+
+### Drag files
+
+What is colored is where they will go, and a label says whether they are moved or copied, and to where. A file in the tree stands for the folder it is in. **Esc** puts everything back.
+
+| Drag | To | Does |
+| --- | --- | --- |
+| From the explorer | A folder below the same heading | Moves. With **Ctrl** it copies |
+| From the explorer | A folder below another heading | Copies, and the label names both. With **Shift** it moves |
+| From the explorer | A group in the work area | Opens the files there, or beside it at an edge |
+| From File Explorer | A folder in the explorer | Copies |
+| Folders from File Explorer | The work area, or the space below the tree | Adds them to the window. They are restricted until you trust them |
+
+Hold something over a closed folder and it opens. At the upper and lower edge, the explorer scrolls.
+
+### What is protected
+
+- **Nothing is replaced.** If a name is taken, you are asked. **Keep Both** gives the new one a name such as `README copy.md`.
+- **From a restricted into a trusted folder**, you are asked first, because programs may be started there.
+- **If a part fails**, the rest goes on, and a line says what was copied and what was not, and why. The originals stay.
+- **Large copies** go on beside your work. A line shows how far they are and has **Stop**.
+- **Open files go along.** When a file or a folder around it is renamed or moved, its tab stays, with unsaved text, undo history, selection and scroll position. The next save goes to the new place. A file with unsaved text that is deleted stays open, marked as gone.
+- **Links and junctions** are renamed and deleted as links. They are not copied.
+
+## Find a file or text
+
+**Ctrl+P** finds a file by its name in all open folders. Type some letters of it, in order. A part of the path narrows it down, as in `api main`. The best match is first, and each says which folder it is in. Before you type, it lists the files that are open. **Enter** opens the file in the group you used last, and **Esc** goes back to where you were.
+
+**Ctrl+Shift+F** or the magnifier searches the text of all folders. What you have selected is filled in. The results take the place of the tree, by folder and file, with the number of each line. **Up** and **Down** go through them, **Enter** or a click opens the file with the match selected. **Esc** brings the tree back.
+
+The text is searched as you type it, without patterns, and the case of A to Z does not matter. Unsaved text of open files counts. Both leave out what `.gitignore` and `.ignore` files name, `.git`, and folders such as `node_modules` that tools make. Binary files and those over 16 MB are not searched. If there are more than 5,000 lines, or something could not be read, the line above the results says so.
+
+Nothing is prepared or kept for this. The files are read when you ask, and closing it ends that.
 
 ## Edit and save
 
-Click a file to open it in a tab, beside the file you used last. Opening it again shows the same tab, wherever that is, with its undo history. A dot marks unsaved changes.
+Click a file in the explorer to open it in a tab, beside the file you used last. Opening it again shows the same tab, wherever that is, with its undo history. A dot marks unsaved changes.
 
 Saving is always up to you. A save keeps the file's line endings, byte order mark and permissions. The new version is written beside the file and then takes its place. If you keep typing during a save, the later text stays unsaved.
 
-### When another program changes the file
+### When another program changes something
 
-Xvibecode looks at every file you can see when you save, return to the window, leave a terminal, switch to its tab or press **F5**.
+The explorer and the open files follow at once what others do in the open folders, such as a CLI in a terminal right here. If Windows cannot tell of changes in a folder, a line says so. Then they show when you return to the window or press **F5**.
 
 - Without unsaved changes, the tab follows the file. You can undo that.
 - With unsaved changes, both versions are kept and a bar offers two ways on. **Reload** shows the version on disk. **Save a Copy…** writes yours to another file. Saving never overwrites a version you have not seen.
 - To keep your own version after all, choose **Reload**, undo it with **Ctrl+Z** and save.
-- If the file is gone, its text stays in the tab and you can save a copy.
+- If the file is renamed or moved within the open folders, the tab goes with it.
+- If the file is gone, its text stays in the tab and you can save a copy. When it comes back unchanged, so does the tab.
 
 Closing a tab, a folder or the window with unsaved changes asks whether to **Save**, **Discard** or **Cancel**. If a file cannot be saved, everything stays open.
 
@@ -65,7 +118,7 @@ While a terminal has the keyboard, the keys go to the program in it, except for 
 
 When a shell ends, its last output stays with a line that says how it ended. **Enter** closes it. Closing a terminal, a folder or the window while a shell runs asks first. The shell and what runs in it then end. A program that it started outside of the terminal, for example with `Start-Process`, goes on.
 
-If a command changes a file you can see, the file follows when you leave the terminal, by the same rules as [any other program](#when-another-program-changes-the-file).
+If a command changes a file that is open, the tab follows right away, by the same rules as with [any other program](#when-another-program-changes-something). A folder in which a terminal was started cannot be moved or renamed while that runs. Windows does not allow it.
 
 ## Arrange the window
 
@@ -120,11 +173,18 @@ Both choices are remembered apart. The keyboard, selection, scroll position and 
 | **Ctrl+Shift+M** | Move the tab, with a menu |
 | **Ctrl+Alt+Arrow** | Go to the group on that side |
 | **Ctrl+B** | Show the explorer and go to it, or hide it and go to the file |
+| **Ctrl+P** | Go to a file by its name |
+| **Ctrl+Shift+F** | Search the text of all folders |
 | Arrows, **Home**, **End**, **Page Up**, **Page Down**, **Enter** | Move in the explorer, open and close folders, open a file |
+| **F2**, **Del** | In the explorer, rename and delete |
+| **Ctrl+X**, **Ctrl+C**, **Ctrl+V** | In the explorer, cut, copy and paste files |
+| **Shift+Arrow**, **Ctrl+A** | In the explorer, choose several |
+| **Shift+Alt+C**, **Shift+Alt+R** | In the explorer, copy the path, show it in File Explorer |
+| **Shift+F10** or the menu key | In the explorer, open the menu of the row |
 | **Up**, **Down**, **Enter**, **Esc** | Move in a menu, choose, close it |
 | **F5** | Read the open folders and the files you can see again |
 
-In a terminal, **Ctrl+Tab** and the keys for terminals, for the bottom, for moving a tab and for going to a group work as above. **Ctrl+J** is one of them, so a program that uses it for a new line does not get it. **Shift+Enter** does that. All others go to the program, except these:
+In a terminal, **Ctrl+Tab** and the keys for terminals, for the bottom, for moving a tab and for going to a group work as above. **Ctrl+J** is one of them, so a program that uses it for a new line does not get it. **Shift+Enter** does that. All others go to the program, **Ctrl+P** and **Ctrl+Shift+F** included, except these:
 
 | Key | Action |
 | --- | --- |
@@ -136,12 +196,6 @@ In a terminal, **Ctrl+Tab** and the keys for terminals, for the bottom, for movi
 # Planned
 
 None of this exists yet.
-
-## Find and arrange files
-
-Use **Ctrl+P** to jump to a file across the open folders and **Ctrl+Shift+F** to search all of them.
-
-Create, rename, copy, move and recycle files or folders from the explorer. Dropping a file from the desktop copies it into the highlighted folder. Dragging within a folder tree moves the item. A drag between roots defaults to a copy. A name collision leaves the existing file intact.
 
 ## Review changes
 

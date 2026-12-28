@@ -199,7 +199,7 @@ pub fn edges(app: App) -> Vec<DragResizeWindowArea> {
 pub fn status(app: App) -> impl IntoView {
     let state = move || match app.current_tab() {
         None => String::new(),
-        Some(Tab::Terminal(terminal)) => disk::shown(&terminal.folder),
+        Some(Tab::Terminal(terminal)) => disk::shown(&terminal.folder.get()),
         Some(Tab::File(file)) if file.trouble.with(Option::is_some) => "Not saved".into(),
         Some(Tab::File(file)) if file.unsaved.get() => "Unsaved".into(),
         Some(Tab::File(_)) => "Saved".into(),
@@ -271,6 +271,12 @@ impl Menu {
             self.lines.push(Line::Rule);
         }
         self
+    }
+
+    #[cfg(test)]
+    pub fn labels(&self) -> Vec<String> {
+        let label = |line: &Line| if let Line::Item { label, .. } = line { Some(label.clone()) } else { None };
+        self.lines.iter().filter_map(label).collect()
     }
 
     /// Where it is all in view.
