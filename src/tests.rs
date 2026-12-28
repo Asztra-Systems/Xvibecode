@@ -9,17 +9,23 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Point as Place};
 use floem::Clipboard;
+use floem::ViewId;
 use floem::diagnostics::DiagnosticKind;
 use floem::event::{Event, WindowEvent};
 use floem::headless::HeadlessHarness;
+use floem::kurbo::{Point, Rect, Vec2};
 use floem::prelude::*;
 use floem::ui_events::keyboard::Code;
+use floem::ui_events::pointer::{
+    PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo, PointerState, PointerType,
+};
 use floem::window::Theme;
 use tempfile::TempDir;
 
-use crate::app::{App, Closing, Question, Root, Tab};
+use crate::app::{App, Closing, Question, Root, Shown};
 use crate::disk::{self, Trouble};
 use crate::editor::OpenFile;
+use crate::layout::{Layout, Side, Target};
 use crate::prefs::Prefs;
 use crate::terminal::{State, Terminal, shells};
 use crate::theme::ACCENTS;
@@ -152,7 +158,7 @@ impl Test {
     /// Shells take their time.
     #[track_caller]
     fn wait_for(&mut self, is_so: impl Fn() -> bool) {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         while !is_so() {
             assert!(Instant::now() < end, "waited in vain");
             std::thread::sleep(Duration::from_millis(5));
@@ -166,6 +172,76 @@ impl Test {
         self.key(Key::Named(NamedKey::Enter), Modifiers::default());
     }
 
+    /// Where the name of a tab is.
+    fn name_of(&self, tab: u64) -> Point {
+        let key = self.group(tab);
+        let at = self
+            .app
+            .layout
+            .with_untracked(|layout| layout.group(key).unwrap().tabs.iter().position(|other| *other == tab).unwrap());
+        let row = self.app.rows.with_untracked(|rows| rows[&key]);
+        let place = row.children()[at].visual_rect();
+        Point::new(place.x0 + 30.0, place.center().y)
+    }
+
+    fn group(&self, tab: u64) -> u64 {
+        self.app.layout.with_untracked(|layout| layout.group_of(tab).unwrap().key)
+    }
+
+    /// The group that a tab is in, in the window.
+    fn place(&self, tab: u64) -> Rect {
+        let origin = self.app.work.get_untracked().unwrap().visual_rect().origin().to_vec2();
+        self.app.places.get_untracked().group(self.group(tab)).expect("it is shown") + origin
+    }
+
+    /// Pull a tab to a point and hold it there.
+    fn pull(&mut self, tab: u64, to: Point) {
+        let from = self.name_of(tab);
+        self.window.pointer_down(from.x, from.y);
+        for step in 1..=4 {
+            let at = from.lerp(to, f64::from(step) / 4.0);
+            self.window.pointer_move(at.x, at.y);
+        }
+        self.settle();
+    }
+
+    fn drag(&mut self, tab: u64, to: Point) {
+        self.pull(tab, to);
+        self.window.pointer_up(to.x, to.y);
+        self.settle();
+    }
+
+    /// The point of a group that belongs to one of its sides.
+    fn side(&self, tab: u64, side: Side) -> Point {
+        let place = self.place(tab);
+        let (middle, half) = (place.center() + Vec2::new(0.0, 20.0), place.size() / 2.0);
+        match side {
+            Side::Left => Point::new(middle.x - half.width * 0.8, middle.y),
+            Side::Right => Point::new(middle.x + half.width * 0.8, middle.y),
+            Side::Above => Point::new(middle.x, place.y0 + 60.0),
+            Side::Below => Point::new(middle.x, place.y1 - 40.0),
+        }
+    }
+
+    fn tabs(&self, are_below: bool) -> Vec<u64> {
+        self.app.layout.with_untracked(|layout| {
+            let groups = layout.groups().into_iter().filter(|group| layout.is_at_bottom(group.key) == are_below);
+            groups.flat_map(|group| group.tabs.clone()).collect()
+        })
+    }
+
+    fn above(&self) -> Vec<u64> {
+        self.tabs(false)
+    }
+
+    fn below(&self) -> Vec<u64> {
+        self.tabs(true)
+    }
+
+    fn shows_bottom(&self) -> bool {
+        self.app.layout.with_untracked(Layout::shows_bottom)
+    }
+
     fn is_asked(&self) -> bool {
         self.app.question.with_untracked(Option::is_some)
     }
@@ -176,10 +252,6 @@ fn screen(terminal: &Terminal) -> String {
     let grid = terminal.grid.lock();
     let (first, last) = (Place::new(grid.topmost_line(), Column(0)), grid.bottommost_line());
     grid.bounds_to_string(first, Place::new(last, grid.last_column()))
-}
-
-fn names(tabs: &RwSignal<Vec<Tab>>) -> Vec<u64> {
-    tabs.with_untracked(|tabs| tabs.iter().map(Tab::id).collect())
 }
 
 fn text(file: &OpenFile) -> String {
@@ -277,7 +349,7 @@ fn opening_a_file_again_shows_the_same_document() {
     test.file("right/app", "src/main.rs");
     let again = test.file("left/app", "src/main.rs");
     assert!(Rc::ptr_eq(&file, &again));
-    assert_eq!(test.app.main.tabs.with_untracked(Vec::len), 2);
+    assert_eq!(test.above().len(), 2);
     test.control("z");
     assert_eq!(text(&file), "// left\nfn main() {}\n");
 }
@@ -375,7 +447,7 @@ fn closing_a_folder_asks_about_its_unsaved_files() {
     assert!(!test.app.close(Closing::Root(root)));
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
     assert!(!test.is_asked());
-    assert_eq!((test.roots().len(), test.app.main.tabs.with_untracked(Vec::len)), (2, 2));
+    assert_eq!((test.roots().len(), test.above().len()), (2, 2));
     test.write("R");
     assert_eq!(text(&right), "R// right\nfn main() {}\n", "the keyboard is back in the editor");
 
@@ -385,7 +457,7 @@ fn closing_a_folder_asks_about_its_unsaved_files() {
     test.app.save_and_close();
     test.settle();
     assert_eq!((test.roots().len(), text(&left).as_str()), (2, "L// left\nfn main() {}\n"));
-    assert_eq!(test.app.main.front.get_untracked(), Some(left.id));
+    assert_eq!(test.app.current.get_untracked(), Some(left.id));
 
     // So does a cancel while it is still saving.
     left.reload();
@@ -404,7 +476,7 @@ fn closing_a_folder_asks_about_its_unsaved_files() {
     test.settle();
     assert_eq!(test.roots(), ["right/app"]);
     assert_eq!(test.disk("left/app/src/main.rs"), expected);
-    assert_eq!(test.app.main.front.get_untracked(), Some(right.id));
+    assert_eq!(test.app.current.get_untracked(), Some(right.id));
     assert!(unsaved(&right));
 }
 
@@ -438,7 +510,7 @@ fn what_was_asked_of_a_closed_folder_is_dropped() {
     test.app.tree.read(&root, vec![root.path.join("src")]);
     test.app.close(Closing::Root(root.id));
     test.settle();
-    assert_eq!(test.app.main.tabs.with_untracked(Vec::len), 0);
+    assert_eq!(test.above().len(), 0);
     assert_eq!(test.app.tree.open_folders(), [test.root("right/app").path.clone()]);
 }
 
@@ -566,7 +638,7 @@ fn a_press_beside_the_question_keeps_the_keyboard_there() {
     assert!(test.is_asked());
     test.key(Key::Named(NamedKey::Enter), Modifiers::default());
     assert_eq!(test.disk("left/app/src/main.rs"), "L// left\nfn main() {}\n");
-    assert_eq!(test.app.main.tabs.with_untracked(Vec::len), 0);
+    assert_eq!(test.above().len(), 0);
 }
 
 #[test]
@@ -735,7 +807,7 @@ fn a_shell_gets_no_key_that_was_pressed_elsewhere() {
     test.key(Key::Named(NamedKey::F7), Modifiers::default());
     test.control("c");
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
-    test.app.toggle_panel();
+    test.app.toggle_bottom();
     test.settle();
     press(&mut test);
     test.app.show(terminal.id);
@@ -752,24 +824,25 @@ fn shells_stay_apart_and_keep_going_wherever_they_are_shown() {
     test.command(&set("SIDE", "one"));
     let right = test.terminal("right/app");
     test.command(&set("SIDE", "two"));
-    assert_eq!(names(&test.app.bottom.tabs), [left.id, right.id]);
+    assert_eq!(test.below(), [left.id, right.id]);
     let file = test.file("left/app", "src/main.rs");
     test.write("x");
     assert_eq!(text(&file), "x// left\nfn main() {}\n", "typing goes to the file now");
 
     // Into the tabs, below again, and out of sight.
-    test.app.move_terminal(left.id);
+    test.app.move_across(left.id);
     test.settle();
-    assert_eq!((names(&test.app.main.tabs), names(&test.app.bottom.tabs)), (vec![file.id, left.id], vec![right.id]));
+    assert_eq!((test.above(), test.below()), (vec![file.id, left.id], vec![right.id]));
     test.command(&format!("echo {}-main", variable("SIDE")));
     test.wait_for(|| screen(&left).contains("one-main"));
-    test.app.move_terminal(left.id);
+    test.app.move_across(left.id);
     test.settle();
-    assert_eq!(test.app.main.front.get_untracked(), Some(file.id));
+    assert_eq!(test.app.current.get_untracked(), Some(left.id));
+    assert_eq!(test.app.active_file_untracked().map(|front| front.id), Some(file.id), "it is in front again above");
     test.command(&format!("echo {}-below", variable("SIDE")));
-    test.app.toggle_panel();
+    test.app.toggle_bottom();
     test.settle();
-    assert!(!test.app.panel.get_untracked());
+    assert!(!test.shows_bottom());
     test.wait_for(|| screen(&left).contains("one-below"));
     test.write("y");
     assert_eq!(text(&file), "xy// left\nfn main() {}\n", "hiding gives the keyboard back");
@@ -795,7 +868,7 @@ fn a_terminal_says_how_its_shell_ended() {
     // What it wrote can still be read, and there is nothing left to ask about.
     assert!(screen(&terminal).contains("exit 7"));
     test.key(Key::Named(NamedKey::Enter), Modifiers::default());
-    assert!(!test.is_asked() && test.app.terminals().is_empty() && !test.app.panel.get_untracked());
+    assert!(!test.is_asked() && test.app.terminals().is_empty() && !test.shows_bottom());
 }
 
 #[test]
@@ -852,7 +925,7 @@ fn taking_trust_back_offers_to_end_what_runs() {
     test.app.close(Closing::Terminals(root.id));
     test.app.close_anyway();
     test.settle();
-    assert_eq!(names(&test.app.bottom.tabs), [right.id]);
+    assert_eq!(test.below(), [right.id]);
     assert!(right.is_live());
 }
 
@@ -860,7 +933,7 @@ fn taking_trust_back_offers_to_end_what_runs() {
 fn a_flood_arrives_complete_and_only_its_end_is_kept() {
     let mut test = Test::new();
     let terminal = test.terminal("left/app");
-    test.app.toggle_panel();
+    test.app.toggle_bottom();
     test.settle();
     let count = 20_000;
     let flood = if cfg!(windows) {
@@ -908,12 +981,13 @@ fn the_keys_in_a_terminal_are_for_the_shell() {
         test.control(letter);
     }
     test.key(Key::Named(NamedKey::Tab), Modifiers::default());
-    assert!(unsaved(&file) && !test.is_asked() && !test.app.find.is_open.get_untracked());
+    assert!(unsaved(&file) && !test.is_asked() && !file.find.is_open.get_untracked());
     assert!(test.app.sidebar.get_untracked() && terminal.has_keyboard.get_untracked());
     // One that waits is interrupted, and the shell goes on.
     test.control("c");
-    test.command(if cfg!(windows) { "ping -n 60 127.0.0.1" } else { "sleep 60" });
-    std::thread::sleep(Duration::from_millis(500));
+    test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    test.command(if cfg!(windows) { "ping -n 300 127.0.0.1" } else { "echo 127.0.0.1; sleep 300" });
+    test.wait_for(|| screen(&terminal).matches("127.0.0.1").count() > 1);
     test.control("c");
     test.command("echo still-here");
     test.wait_for(|| screen(&terminal).matches("still-here").count() == 2);
@@ -930,9 +1004,9 @@ fn the_key_for_the_panel_goes_there_before_it_hides_it() {
     let file = test.file("left/app", "src/main.rs");
     let terminal = test.terminal("left/app");
     let press = |test: &mut Test| {
-        test.app.go_to_panel();
+        test.app.go_to_bottom();
         test.settle();
-        (test.app.panel.get_untracked(), terminal.has_keyboard.get_untracked())
+        (test.shows_bottom(), terminal.has_keyboard.get_untracked())
     };
     test.app.show(file.id);
     test.settle();
@@ -950,7 +1024,7 @@ fn a_new_terminal_goes_where_the_work_is() {
     let roots = ["left/app", "right/app"].map(|root| test.root(root));
     roots.iter().for_each(|root| test.app.decide_trust(root, true));
     test.app.tree.selected.set(None);
-    test.app.new_terminal(Default::default());
+    test.app.new_terminal(Default::default(), Shown::Nearby);
     test.settle();
     assert!(test.app.menu.with_untracked(Option::is_some) && test.app.terminals().is_empty());
     test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
@@ -958,12 +1032,12 @@ fn a_new_terminal_goes_where_the_work_is() {
     let folders = |test: &Test| test.app.terminals().iter().map(|terminal| terminal.root).collect::<Vec<_>>();
     assert_eq!(folders(&test), [roots[1].id]);
     test.file("left/app", "src/main.rs");
-    test.app.new_terminal(Default::default());
+    test.app.new_terminal(Default::default(), Shown::Nearby);
     test.settle();
     assert_eq!(folders(&test), [roots[1].id, roots[0].id]);
     test.app.show(test.app.terminals()[0].id);
     test.settle();
-    test.app.new_terminal(Default::default());
+    test.app.new_terminal(Default::default(), Shown::Nearby);
     test.settle();
     assert_eq!(folders(&test), [roots[1].id, roots[0].id, roots[1].id]);
     assert!(!shells().is_empty());
@@ -1081,7 +1155,7 @@ fn a_change_of_colors_leaves_work_and_shells_alone() {
     let cursor = file.editor().unwrap().cursor.get_untracked();
     let (left, right) = (test.terminal("left/app"), test.terminal("right/app"));
     test.command(&set("KEPT", "still-here"));
-    let tabs = (names(&test.app.main.tabs), names(&test.app.bottom.tabs));
+    let tabs = (test.above(), test.below());
     for accent in &ACCENTS {
         for _ in 0..2 {
             test.app.choose_accent(accent);
@@ -1094,7 +1168,7 @@ fn a_change_of_colors_leaves_work_and_shells_alone() {
             }
         }
     }
-    assert_eq!((names(&test.app.main.tabs), names(&test.app.bottom.tabs)), tabs);
+    assert_eq!((test.above(), test.below()), tabs);
     assert!(right.has_keyboard.get_untracked());
     // It is the same shell, that still knows what it was told.
     test.command(&format!("echo {}", variable("KEPT")));
@@ -1106,4 +1180,429 @@ fn a_change_of_colors_leaves_work_and_shells_alone() {
     test.settle();
     test.control("z");
     assert_eq!(text(&file), "// left\nfn main() {}\n");
+}
+
+/// This view and all that are in it.
+fn views(view: ViewId) -> usize {
+    1 + view.children().into_iter().map(views).sum::<usize>()
+}
+
+#[test]
+fn a_file_and_a_shell_are_moved_to_every_side_and_stay_the_same() {
+    let mut test = Test::new();
+    let lines: String = (1..=300).map(|line| format!("line {line}\n")).collect();
+    fs::write(test.path("left/app/src/main.rs"), &lines).unwrap();
+    let other = test.file("right/app", "src/main.rs");
+    let file = test.file("left/app", "src/main.rs");
+    test.write("mine ");
+    let terminal = test.terminal("left/app");
+    test.command(&set("KEPT", "same-shell"));
+    test.app.show(file.id);
+    test.settle();
+    file.select(5, 9);
+    test.settle();
+    test.window.scroll_down(600.0, 200.0, 900.0);
+    test.settle();
+    let editor = file.editor().unwrap();
+    let state = || {
+        let cursor = format!("{:?}", editor.cursor.get_untracked().mode);
+        (cursor, editor.viewport.get_untracked().y0, editor.editor_view_id.get_untracked(), text(&file))
+    };
+    let (before, screen_view) = (state(), terminal.view.get());
+    assert!(before.1 > 0.0);
+    let count = views(test.app.window_view());
+    for round in 0..3 {
+        for side in Side::ALL {
+            for tab in [file.id, terminal.id] {
+                test.drag(tab, test.side(other.id, side));
+                assert_eq!(test.group(tab), test.app.layout.with_untracked(|layout| layout.in_use().key));
+                assert_ne!(test.group(tab), test.group(other.id), "{side:?} in round {round}");
+                assert_eq!(state(), before, "{side:?} in round {round}");
+            }
+            assert!(terminal.has_keyboard.get_untracked(), "it is where the last tab went");
+            // Back into one group.
+            for tab in [file.id, terminal.id] {
+                test.drag(tab, test.place(other.id).center() + Vec2::new(0.0, 20.0));
+                assert_eq!(test.group(tab), test.group(other.id));
+            }
+            test.app.show(file.id);
+            test.settle();
+            assert_eq!(state(), before);
+        }
+    }
+    assert!(Rc::ptr_eq(&file, &test.app.active_file_untracked().unwrap()));
+    assert_eq!(terminal.view.get(), screen_view, "the view is never made anew");
+    test.app.reset_layout();
+    test.settle();
+    assert_eq!((test.above(), test.below()), (vec![other.id, file.id], vec![terminal.id]));
+    assert_eq!(views(test.app.window_view()), count, "nothing is left of all the groups there were");
+    test.app.show(terminal.id);
+    test.settle();
+    test.command(&format!("echo {}", variable("KEPT")));
+    test.wait_for(|| screen(&terminal).matches("same-shell").count() > 1);
+    test.app.show(file.id);
+    test.settle();
+    test.control("z");
+    assert_eq!(text(&file), lines, "undo knows everything from before");
+}
+
+#[test]
+fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
+    let mut test = Test::new();
+    let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
+    let layout = |test: &Test| test.app.layout.get_untracked();
+    let before = layout(&test);
+    let aim = |test: &Test| test.app.drag.get_untracked().and_then(|drag| drag.aim);
+    // Escape, and nothing that is typed before it arrives anywhere.
+    test.pull(left.id, test.side(right.id, Side::Right));
+    assert!(matches!(aim(&test), Some((Target::Beside(_, Side::Right), _))));
+    test.write("x");
+    test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    assert!(test.app.drag.get_untracked().is_none());
+    let end = test.side(right.id, Side::Left);
+    test.window.pointer_move(end.x, end.y);
+    test.settle();
+    assert!(test.app.drag.get_untracked().is_none(), "it does not come back");
+    test.window.pointer_up(end.x, end.y);
+    test.settle();
+    assert_eq!(layout(&test), before);
+    test.write("1");
+    assert_eq!(text(&right), "1// right\nfn main() {}\n", "the keyboard is where it was");
+    // Outside of the groups.
+    for outside in [Point::new(100.0, 300.0), Point::new(500.0, 20.0), Point::new(-50.0, 900.0)] {
+        test.pull(left.id, outside);
+        assert_eq!(aim(&test), None);
+        test.window.pointer_up(outside.x, outside.y);
+        test.settle();
+        assert_eq!(layout(&test), before);
+    }
+    // Escape while the pointer is still on the tab it came from: that is no press on it.
+    let name = test.name_of(left.id);
+    test.pull(left.id, name + Vec2::new(20.0, 3.0));
+    test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    test.window.pointer_up(name.x + 20.0, name.y + 3.0);
+    test.settle();
+    assert_eq!(layout(&test), before);
+    // The window goes to the back.
+    test.pull(left.id, test.side(right.id, Side::Right));
+    test.window.dispatch_event(Event::Window(WindowEvent::FocusLost));
+    test.settle();
+    assert!(test.app.drag.get_untracked().is_none());
+    test.window.pointer_up(10.0, 10.0);
+    test.settle();
+    test.write("2");
+    assert_eq!((layout(&test), text(&right).starts_with("12//")), (before, true));
+}
+
+#[test]
+fn a_press_that_shakes_is_no_drag() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
+    let name = test.name_of(left.id);
+    test.window.pointer_down(name.x, name.y);
+    test.window.pointer_move(name.x + 3.0, name.y + 3.0);
+    assert!(test.app.drag.get_untracked().is_none());
+    test.window.pointer_up(name.x + 3.0, name.y + 3.0);
+    test.settle();
+    assert_eq!((test.app.current.get_untracked(), test.above()), (Some(left.id), vec![left.id, right.id]));
+    // The button that closes a tab does not pull it, and does nothing if one leaves it.
+    let row = test.app.rows.with_untracked(|rows| rows[&test.group(left.id)]);
+    let close = row.children()[0].visual_rect();
+    let close = Point::new(close.x1 - 14.0, close.center().y);
+    test.window.pointer_down(close.x, close.y);
+    for step in 1..=5 {
+        test.window.pointer_move(close.x + 60.0 * f64::from(step), close.y + 40.0 * f64::from(step));
+    }
+    assert!(test.app.drag.get_untracked().is_none());
+    test.window.pointer_up(close.x + 300.0, close.y + 200.0);
+    test.settle();
+    assert_eq!(test.above(), [left.id, right.id]);
+    test.window.click(close.x, close.y);
+    test.settle();
+    assert_eq!(test.above(), [right.id]);
+}
+
+#[test]
+fn tabs_change_places_along_their_row() {
+    let mut test = Test::new();
+    let ids = [("left/app", "src/main.rs"), ("right/app", "src/main.rs"), ("left/app", "notes é ✓.txt")]
+        .map(|(root, path)| test.file(root, path).id);
+    let [one, two, three] = ids;
+    test.drag(one, test.name_of(three) - Vec2::new(25.0, 0.0));
+    assert_eq!(test.above(), [two, one, three]);
+    test.drag(three, test.name_of(two) - Vec2::new(25.0, 0.0));
+    assert_eq!(test.above(), [three, two, one]);
+    // The rest of the row is behind the last one.
+    test.drag(three, Point::new(900.0, 66.0));
+    assert_eq!((test.above(), test.app.current.get_untracked()), (vec![two, one, three], Some(three)));
+}
+
+#[test]
+fn a_tab_is_moved_from_the_keyboard() {
+    let mut test = Test::new();
+    let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
+    let choose = |test: &mut Test, downs: usize| {
+        test.key(Key::Character("M".into()), CONTROL | Modifiers::SHIFT);
+        assert!(test.app.menu.with_untracked(Option::is_some));
+        for _ in 0..downs {
+            test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
+        }
+        test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    };
+    // Left, right, above and below.
+    choose(&mut test, 1);
+    assert!(test.place(left.id).x1 < test.place(right.id).x0);
+    test.write("R");
+    assert!(unsaved(&right), "the keyboard went with it");
+    let beside = |test: &mut Test, arrow| test.key(Key::Named(arrow), CONTROL | Modifiers::ALT);
+    beside(&mut test, NamedKey::ArrowLeft);
+    test.write("L");
+    assert_eq!(text(&left), "L// left\nfn main() {}\n");
+    beside(&mut test, NamedKey::ArrowLeft);
+    beside(&mut test, NamedKey::ArrowRight);
+    test.write("R");
+    assert_eq!(text(&right), "RR// right\nfn main() {}\n");
+    // Into the one group on the left, and to the bottom.
+    choose(&mut test, 0);
+    assert_eq!(test.above(), [left.id, right.id]);
+    test.app.move_across(right.id);
+    test.settle();
+    assert_eq!((test.above(), test.below()), (vec![left.id], vec![right.id]));
+    test.key(Key::Character("j".into()), CONTROL);
+    test.write("l");
+    assert_eq!((test.shows_bottom(), text(&left).starts_with("Ll//")), (false, true));
+    test.key(Key::Character("j".into()), CONTROL);
+    test.write("r");
+    assert_eq!((test.shows_bottom(), text(&right).starts_with("RRr//")), (true, true));
+}
+
+#[test]
+fn only_the_terminal_in_use_hears_the_keyboard() {
+    let mut test = Test::new();
+    let (left, right) = (test.terminal("left/app"), test.terminal("right/app"));
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.settle();
+    assert_eq!(test.place(left.id).y0, test.place(right.id).y0, "both can be seen");
+    let size = |terminal: &Terminal| terminal.grid.lock().columns();
+    test.wait_for(|| size(&left) == size(&right));
+    test.command("echo for-the-right");
+    test.wait_for(|| screen(&right).matches("for-the-right").count() == 2);
+    let place = test.place(left.id);
+    test.window.click(place.center().x, place.center().y);
+    test.settle();
+    assert!(left.has_keyboard.get_untracked() && !right.has_keyboard.get_untracked());
+    test.command("echo for-the-left");
+    test.wait_for(|| screen(&left).matches("for-the-left").count() == 2);
+    assert!(!screen(&left).contains("for-the-right") && !screen(&right).contains("for-the-left"));
+
+    // Dragged with the mouse, both are told of their size, and the window with them.
+    let before = size(&left);
+    let (x, y) = (place.x1 + 4.0, place.center().y);
+    test.window.pointer_down(x, y);
+    test.window.pointer_move(x - 160.0, y);
+    test.window.pointer_up(x - 160.0, y);
+    test.settle();
+    test.wait_for(|| size(&left) == before - 20 && size(&right) == before + 20);
+    assert!(left.is_live() && right.is_live());
+    test.app.close(Closing::Tab(left.id));
+    test.app.close_anyway();
+    test.settle();
+    assert!(right.is_live() && right.has_keyboard.get_untracked(), "the other one has all of the room");
+    test.wait_for(|| size(&right) > 2 * before);
+}
+
+#[test]
+fn a_workspace_opens_again_where_it_was_and_starts_nothing() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    fs::write(test.path("right/app/gone.txt"), "soon\n").unwrap();
+    let left = test.file("left/app", "src/main.rs");
+    let right = test.file("right/app", "src/main.rs");
+    let gone = test.file("right/app", "gone.txt");
+    let shell = test.terminal("left/app");
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.app.move_tab(shell.id, Target::Beside(test.group(right.id), Side::Below));
+    test.app.move_tab(gone.id, Target::Around(Side::Below));
+    test.settle();
+    let divider = test.app.places.get_untracked().dividers.into_iter().find(|divider| divider.is_row).unwrap();
+    test.app.layout.update(|layout| layout.resize(&divider, Point::new(300.0, 0.0)));
+    test.app.show(left.id);
+    test.settle();
+    let places = [left.id, right.id].map(|tab| test.place(tab));
+    test.app.decide_trust(&test.root("right/app"), false);
+    test.settle();
+    test.app.close(Closing::Window);
+    test.app.close_anyway();
+    test.settle();
+    let record = test.disk("prefs/workspace.txt");
+    assert!(record.contains("gone.txt") && !record.contains("line") && !record.contains("echo"), "{record}");
+    fs::remove_file(test.path("right/app/gone.txt")).unwrap();
+
+    let mut test = test.restart();
+    assert!(test.roots().is_empty(), "only when it is asked for");
+    let last = test.app.last_workspace().expect("the last workspace");
+    test.app.reopen(last);
+    test.settle();
+    test.settle();
+    assert_eq!(test.roots(), ["left/app", "right/app"]);
+    assert_eq!(test.root("left/app").trust.get_untracked(), Some(true));
+    assert_eq!(test.root("right/app").trust.get_untracked(), Some(false));
+    assert!(test.notice().contains("gone.txt"), "{}", test.notice());
+    let left = test.app.active_file_untracked().expect("the file that was in use");
+    assert!(left.path.ends_with("left/app/src/main.rs") && text(&left).starts_with("// left"));
+    let [waiting] = &test.app.terminals()[..] else { panic!("no terminal") };
+    let waiting = waiting.clone();
+    assert_eq!(waiting.state.get_untracked(), State::Waiting);
+    let right = test.above().into_iter().find(|tab| ![left.id, waiting.id].contains(tab)).unwrap();
+    assert!(test.below().is_empty());
+    // The bottom is gone with its only file, so these are higher now.
+    for (tab, before) in [left.id, right].into_iter().zip(places) {
+        assert_eq!((test.place(tab).x0, test.place(tab).x1), (before.x0, before.x1));
+    }
+    test.write("x");
+    assert!(unsaved(&left), "and it has the keyboard");
+
+    // It starts when someone says so, and not without trust.
+    let root = test.root("left/app");
+    root.trust.set(None);
+    test.app.show(waiting.id);
+    test.settle();
+    test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    assert!(test.is_asked() && waiting.state.get_untracked() == State::Waiting);
+    let Some(Question::Trust(launch)) = test.app.question.get_untracked() else { panic!("no question") };
+    test.app.trust_and_open(launch);
+    test.settle();
+    test.wait_for(|| waiting.is_live() && screen(&waiting).contains(['>', '$']));
+    assert_eq!(test.app.terminals().len(), 1);
+}
+
+#[test]
+fn a_record_that_cannot_be_used_is_not_offered() {
+    let test = Test::over(tempfile::tempdir().unwrap());
+    fs::create_dir_all(test.path("prefs")).unwrap();
+    let root = test.folder.path().display().to_string();
+    for damaged in [
+        String::new(),
+        "xvibecode workspace 2\nroot x\ntabs 0 0\n".into(),
+        format!("root {root}\ntabs 0 0\n"),
+        "xvibecode workspace 1\ntabs 0 0\n".into(),
+        format!("xvibecode workspace 1\nroot {root}\ntabs 9 0\nfile a\n"),
+    ] {
+        fs::write(test.path("prefs/workspace.txt"), &damaged).unwrap();
+        assert!(test.app.last_workspace().is_none(), "{damaged:?}");
+    }
+    fs::write(test.path("prefs/workspace.txt"), b"xvibecode workspace 1\nroot \xFF\ntabs 0 0\n").unwrap();
+    assert!(test.app.last_workspace().is_none());
+    fs::write(test.path("prefs/workspace.txt"), format!("xvibecode workspace 1\nroot {root}\ntabs 0 0\n")).unwrap();
+    assert!(test.app.last_workspace().is_some());
+}
+
+#[test]
+fn what_is_gone_or_elsewhere_does_not_come_back_with_a_workspace() {
+    let test = Test::new();
+    let secret = test.path("secret.txt");
+    fs::write(&secret, "not in a folder that was open\n").unwrap();
+    let root = test.root("left/app").path.clone();
+    let mut test = test.restart();
+    let file = root.join("src").join("main.rs");
+    let secret = fs::canonicalize(&secret).unwrap();
+    let layout = format!("tabs 4 3\nfile {0}\nfile {0}\nfile {1}\nother {0}\n", file.display(), secret.display());
+    let missing = test.path("away").join("app");
+    test.app.reopen(crate::prefs::Workspace { roots: vec![missing, root], layout });
+    test.settle();
+    test.settle();
+    assert_eq!((test.roots(), test.above().len()), (vec!["left/app".to_owned()], 1), "one file is open once");
+    assert!(test.notice().contains("away") && test.notice().contains("secret.txt"), "{}", test.notice());
+}
+
+#[test]
+fn each_file_has_its_own_search() {
+    let mut test = Test::new();
+    let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.settle();
+    test.control("f");
+    test.write("main");
+    assert!(right.find.is_open.get_untracked() && !left.find.is_open.get_untracked());
+    assert_eq!((right.selected(), left.selected()), (Some((12, 16)), Some((0, 0))));
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Below));
+    test.settle();
+    assert!(right.find.is_open.get_untracked() && right.selected() == Some((12, 16)), "it goes with the file");
+    test.control("f");
+    test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    test.app.show(left.id);
+    test.settle();
+    test.control("f");
+    test.settle();
+    test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    assert_eq!(left.selected(), Some((11, 15)), "it starts with what was looked for last");
+}
+
+#[test]
+fn every_file_that_can_be_seen_follows_the_disk() {
+    let mut test = Test::new();
+    let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.settle();
+    test.write("mine ");
+    for side in ["left", "right"] {
+        fs::write(test.path(side).join("app/src/main.rs"), "theirs\n").unwrap();
+    }
+    test.window.dispatch_event(Event::Window(WindowEvent::FocusGained));
+    test.settle();
+    assert_eq!(text(&left), "theirs\n");
+    assert_eq!((right.trouble.get_untracked(), text(&right).starts_with("mine")), (Some(Trouble::Changed), true));
+}
+
+#[test]
+fn a_file_opens_beside_the_files_and_not_beside_a_shell() {
+    let mut test = Test::new();
+    let left = test.file("left/app", "src/main.rs");
+    let terminal = test.terminal("left/app");
+    test.app.move_tab(terminal.id, Target::Beside(test.group(left.id), Side::Right));
+    test.settle();
+    let right = test.file("right/app", "src/main.rs");
+    assert_eq!((test.group(right.id), test.above()), (test.group(left.id), vec![left.id, right.id, terminal.id]));
+    // A new shell goes to the one that is in use.
+    test.app.show(terminal.id);
+    test.settle();
+    let another = test.terminal("left/app");
+    assert_eq!(test.group(another.id), test.group(terminal.id));
+}
+
+#[test]
+fn a_question_has_the_keyboard_whatever_comes_to_the_front() {
+    let mut test = Test::new();
+    let (left, right) = (test.terminal("left/app"), test.terminal("right/app"));
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.settle();
+    // The middle button on the tab of the one that is not in use.
+    let name = test.name_of(left.id);
+    let middle = |test: &mut Test| {
+        test.window.pointer_move(name.x, name.y);
+        let pointer = PointerInfo {
+            pointer_id: Some(PointerId::PRIMARY),
+            persistent_device_id: None,
+            pointer_type: PointerType::Mouse,
+        };
+        let mut state = PointerState { count: 1, ..Default::default() };
+        (state.position.x, state.position.y) = (name.x, name.y);
+        let press = PointerButtonEvent { button: Some(PointerButton::Auxiliary), pointer, state };
+        test.window.dispatch_event(Event::Pointer(PointerEvent::Down(press.clone())));
+        test.window.dispatch_event(Event::Pointer(PointerEvent::Up(press)));
+        test.settle();
+    };
+    middle(&mut test);
+    assert!(test.is_asked() && !left.has_keyboard.get_untracked() && !right.has_keyboard.get_untracked());
+    test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    assert!(!test.is_asked() && left.is_live() && right.has_keyboard.get_untracked(), "back to where it was");
+    assert_eq!(test.app.current.get_untracked(), Some(right.id));
+    middle(&mut test);
+    test.app.show(left.id);
+    test.settle();
+    assert!(!left.has_keyboard.get_untracked());
+    test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    assert!(!test.is_asked(), "Enter is the answer");
+    assert_eq!(test.below(), [right.id]);
 }

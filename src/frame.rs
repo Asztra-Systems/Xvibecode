@@ -22,12 +22,12 @@ pub fn title_bar(app: App) -> impl IntoView {
     let is_dark = move || app.theme.get() == floem::window::Theme::Dark;
     let sidebar = move || if app.sidebar.get() { "Hide the folders (Ctrl+B)" } else { "Show the folders (Ctrl+B)" };
     let sidebar = icon_button(app, || icons::SIDEBAR, sidebar, move || app.toggle_sidebar());
-    let panel = move || match app.bottom.front.get() {
-        None => "New terminal (Ctrl+`)",
-        Some(_) if app.panel.get() => "Hide the terminals (Ctrl+`)",
-        Some(_) => "Show the terminals (Ctrl+`)",
+    let bottom = move || match app.layout.with(|layout| (layout.has_bottom(), layout.shows_bottom())) {
+        (false, _) => "New terminal (Ctrl+J)",
+        (true, true) => "Hide the bottom (Ctrl+J)",
+        (true, false) => "Show the bottom (Ctrl+J)",
     };
-    let panel = icon_button(app, || icons::PANEL, panel, move || app.toggle_panel());
+    let bottom = icon_button(app, || icons::PANEL, bottom, move || app.toggle_bottom());
     let controls = Stack::horizontal();
     let id = controls.view_id();
     // Below the title bar, and not further right than these.
@@ -36,7 +36,7 @@ pub fn title_bar(app: App) -> impl IntoView {
     let controls = controls
         .children((
             Stack::horizontal()
-                .children((sidebar, panel))
+                .children((sidebar, bottom))
                 .style(move |s| s.gap(4.0).apply_if(!app.has_roots(), |s| s.hide())),
             quiet_button(app, theme::swatch(app, accent), move || format!("Accent: {}", accent().name), accents),
             icon_button(
@@ -194,17 +194,17 @@ pub fn edges(app: App) -> Vec<DragResizeWindowArea> {
     [North, South, West, East, NorthWest, NorthEast, SouthWest, SouthEast].map(edge).into()
 }
 
-/// How the file in front is doing, and how it is written to disk. Of a terminal it
-/// says where it was started.
+/// How the file in use is doing, and how it is written to disk. Of a terminal it says
+/// where it was started.
 pub fn status(app: App) -> impl IntoView {
-    let state = move || match app.main.front() {
+    let state = move || match app.current_tab() {
         None => String::new(),
         Some(Tab::Terminal(terminal)) => disk::shown(&terminal.folder),
         Some(Tab::File(file)) if file.trouble.with(Option::is_some) => "Not saved".into(),
         Some(Tab::File(file)) if file.unsaved.get() => "Unsaved".into(),
         Some(Tab::File(_)) => "Saved".into(),
     };
-    let format = move || app.active_file().map(|file| file.format()).unwrap_or_default();
+    let format = move || app.current_tab().and_then(Tab::file).map(|file| file.format()).unwrap_or_default();
     Stack::horizontal()
         .children((
             Label::new(state).style(move |s| s.apply(shortened()).color(app.colors().subtle)),
@@ -233,7 +233,7 @@ enum Line {
 /// Things to choose from, in front of everything else.
 #[derive(Clone)]
 pub struct Menu {
-    at: Point,
+    pub at: Point,
     width: f64,
     lines: Vec<Line>,
 }
@@ -265,8 +265,11 @@ impl Menu {
         self
     }
 
+    /// Between two items, so not where there is none before it.
     pub fn rule(mut self) -> Self {
-        self.lines.push(Line::Rule);
+        if matches!(self.lines.last(), Some(Line::Item { .. })) {
+            self.lines.push(Line::Rule);
+        }
         self
     }
 

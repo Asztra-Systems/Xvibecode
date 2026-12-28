@@ -2,7 +2,7 @@
 
 A lightweight desktop code editor for working in several folders with several terminals open. The first target is Windows 11, using Rust and [Floem](https://github.com/lapce/floem).
 
-**Project status**: early. You can open several folders, browse them, edit and save text files, and run terminals in them. Six accents come in light and dark. Splitting the work area, search across folders and Git are planned.
+**Project status**: early. You can open several folders, browse them, edit and save text files, and run terminals in them. Drag any tab, of a file or a terminal, to put it beside, above or below another one. The last workspace can be reopened. Six accents come in light and dark. Search across folders and Git are planned.
 
 ## Build and run
 
@@ -14,7 +14,7 @@ cargo run --release -- path/to/frontend path/to/backend
 
 Every argument is a folder to open. Without one, choose **Open folder** in the window. The program is `target/release/xvibecode.exe`.
 
-Press **Ctrl+`** for a terminal. It uses PowerShell, Windows PowerShell, Command Prompt or Git Bash, whichever is installed, and starts only in a folder that you trust.
+Press **Ctrl+`** for a terminal at the bottom, and drag its tab wherever you want it. It uses PowerShell, Windows PowerShell, Command Prompt or Git Bash, whichever is installed, and starts only in a folder that you trust.
 
 Before you send a change:
 
@@ -26,7 +26,7 @@ cargo test --locked
 
 ## Where it is going
 
-Open a frontend and a backend in one window. Run the dev server below the code and move an interactive CLI into a full-size tab without restarting it. That much works today. Next, put the CLI beside the code. When you review a change, see which repository and branch it belongs to before you commit.
+Open a frontend and a backend in one window. Run the dev server below the code and put an interactive CLI beside it, or into a full-size tab, without restarting it. That much works today. Next, find and manage files across the folders. When you review a change, see which repository and branch it belongs to before you commit.
 
 The goal is a fast file explorer, a text editor and ordinary local terminals. Bring the shell and command-line tools you already use. Xvibecode will leave accounts, credentials and AI sessions to those tools.
 

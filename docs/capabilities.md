@@ -11,15 +11,31 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 | The mark in the title bar, the taskbar and the program file | Yes | The real window and Windows Explorer |
 | Browsing folders with the mouse or keyboard | Yes | Automated tests and the real window |
 | A title bar of its own, with the folders, the theme and the usual window controls | Yes | The real window |
-| Several terminals, below the file or among the tabs, with PowerShell, Windows PowerShell, Command Prompt or Git Bash | Yes | Automated tests and the real window |
+| Files and terminals side by side, above each other and in tabs, arranged by dragging or with a menu | Yes | Automated tests and the real window |
+| Reopening the last workspace, without starting a shell | Yes | Automated tests and the real window |
+| Several terminals anywhere in the work area, with PowerShell, Windows PowerShell, Command Prompt or Git Bash | Yes | Automated tests and the real window |
 | Command-line agents in a terminal | Claude Code | The real window, up to its prompt |
-| Creating, renaming, moving and searching files, drag-and-drop | Planned | |
-| Splitting the work area, moving tabs by dragging | Planned | |
+| Creating, renaming, moving and searching files, dropping files from the desktop | Planned | |
 | Git and GitHub | Planned | |
 
 ## What was checked
 
 Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test.
+
+### Arranging the window
+
+Checked on December 28, 2026 with three small repositories and PowerShell 7.
+
+- Two files side by side with a terminal below. A file beside a terminal. Two files with a terminal below each. Three terminals beside a file. One terminal over all of the work area, and back to several groups. Splits within splits, and all of it merged into one group again.
+- Three shells kept their process ID, folder and variable through all of this. One of them counted without end, and went on through every move, twelve quick moves in a row, both kinds of dividers, a hidden bottom and a change of theme. No process was added and none was left after closing.
+- A file with unsaved text kept its cursor, selection, scroll position and undo history. A terminal kept what was selected and which lines were in view while its width changed. `less` drew itself again in every size.
+- **Esc**, a drop on the explorer and one on the title bar changed nothing. A shaky click on a tab moved nothing, and the button that closes a tab cannot be dragged.
+- Every move with the keyboard alone, long names, and windows of 820 × 620 and 620 × 480.
+- Claude Code 2.1.358 at its prompt went to every side of a file, among the tabs and to the bottom, was hidden, and was made narrow and wide. It stayed the same process, drew itself anew each time and kept the text that was typed and not sent.
+- A workspace of three folders, four files and two terminals came back as it was, in a new process. Nothing was started then or in the two seconds after. The record had no command, output or variable in it. A file and a folder that were gone were named and left out. A damaged record is not offered.
+- All twelve looks with four groups.
+
+The automated tests repeat most of this without a window. They also check that a move makes no new view, that only the terminal in use hears the keyboard, that a question keeps the keyboard when another tab comes to the front, and that 5,000 random changes always leave a layout that works.
 
 ### Colors, icons and the mark
 
@@ -75,21 +91,33 @@ Release build on a laptop with an Intel Core i7-13620H, 16 GB of memory and an N
 | The same with 5,000 files in one folder | 675 ms | 698 ms |
 | Opening a folder of 5,000 files in the window | 22 ms | 24 ms |
 
-A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time. Its working set was about 316 MB. With the terminals built in, and again with the accents and icons, all of this was the same within a few percent.
+A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time. Its working set was about 316 MB. With the terminals built in, again with the accents and icons, and again with the groups, all of this was the same within a few percent.
 
-Scrolling 400 steps through 5,000 files of 46 types, the window answered within 2 ms at worst, about as before each type had its icon. The program file has 26.3 MB. The icons, the pictures of the mark and the rest of this version added 0.9 MB of that.
+Scrolling 400 steps through 5,000 files of 46 types, the window answered within 2 ms at worst, about as before each type had its icon. The program file has 26.8 MB. Arranging the window added 0.5 MB of that.
+
+With several groups, in a window of 1720 × 960:
+
+| Open | Working set | Processor time in 15 s |
+| --- | --- | --- |
+| One file | 341 to 349 MB | 0.08 s |
+| Four files in four groups | 351 to 359 MB | 0.14 s |
+| The same with three terminals, seven groups | 362 to 370 MB | 0.27 s |
+| The same after 200 moves in 24 s | 364 to 373 MB | 0.17 s |
+| All terminals closed again | 324 MB | 0.12 s |
+
+While a tab or a divider is dragged, what it shows follows after 14 ms (median) and 21 ms (worst), and after 28 and 35 ms beside two terminals that write without pause. Terminals were opened, filled, moved and closed 14 times over. Handles and threads were where they had been. Memory went up and down by about 20 MB and did not grow.
 
 With terminals, over 20 seconds each and with one file open. The shells and what runs in them are counted apart.
 
 | Terminals | Xvibecode, working set | Xvibecode, processor time | Shells and programs |
 | --- | --- | --- | --- |
-| None | 330 MB | 0.05 s | None |
-| One idle | 331 MB | 0.08 s | 114 MB, 0.06 s |
-| Four idle | 337 MB | 0.17 s | 457 MB, 0.24 s |
-| Four that write without pause, one in view | 394 MB | 18.7 s, about one core | 503 MB, 67 s |
-| The same four, none in view | 394 MB | 15.9 s | 504 MB, 67 s |
+| None | 322 MB | 0.05 s | None |
+| One idle | 332 MB | 0.06 s | 115 MB, 0.13 s |
+| Four idle | 338 MB | 0.06 s | 457 MB, 0.32 s |
+| Four that write without pause, one in view | 403 MB | 19.5 s, about one core | 503 MB, 67 s |
+| The same four, none in view | 387 MB | 15.1 s | 504 MB, 68 s |
 
-The increase stays, as it is the history of the four terminals. A full one takes about 16 MB. A letter typed in the file showed after 7 ms (median) and 15 ms (worst) without a terminal, and after 14 and 28 ms beside one that wrote without pause.
+The increase stays, as it is the history of the four terminals. A full one takes about 16 MB. A letter typed in the file showed after 7 ms (median) and 12 ms (worst) without a terminal, and after 14 and 21 ms beside one that wrote without pause.
 
 ## Limitations
 
@@ -109,8 +137,9 @@ The increase stays, as it is the history of the four terminals. A full one takes
 
 **Terminals**
 
-- They end with the window and are not brought back.
-- There is one place for them below the file and one among the tabs. They cannot be beside a file yet, and tabs keep their order.
+- They end with the window. A workspace that is reopened has a place to start a new one, without the old output.
+- A selection that is a block, and one in a program that uses the whole screen, is dropped when the width changes.
+- **Ctrl+J** shows or hides the bottom, so it does not reach the program in a terminal.
 - When the output of a command ends exactly in the last column, PowerShell's next prompt is drawn one row too low. The console of Windows places it there.
 - There is no search in the output. Links cannot be clicked, pictures are not shown and the bell is silent.
 - A program cannot reach the clipboard on its own.
@@ -119,7 +148,10 @@ The increase stays, as it is the history of the four terminals. A full one takes
 
 **Window**
 
-- The open folders, tabs and window size are not remembered.
+- All groups are in one window. A tab cannot be dragged out of it or into another one.
+- A file has one tab. The same file cannot be shown twice.
+- Groups are resized with the mouse only. They keep at least 180 × 120, less if the window is too small for that.
+- Only the last workspace is remembered. Unsaved text, the size of the window, the cursor and scroll positions are not part of it.
 - Pointing at the maximize button does not offer the Windows 11 snap layouts, and a right click on the title bar opens no menu. Dragging to the top and **Windows+Left** do work.
 - The explorer is resized with the mouse only.
 - **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs. In a file, **Tab** and **Shift+Tab** both insert a tab.

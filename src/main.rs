@@ -10,6 +10,7 @@ mod file_icons;
 mod find;
 mod frame;
 mod keys;
+mod layout;
 mod prefs;
 mod screen;
 mod terminal;

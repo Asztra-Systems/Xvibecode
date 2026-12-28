@@ -1,19 +1,21 @@
-//! Finding text in the file in front.
+//! Finding text in a file. Each has its own bar, which goes where the file goes.
 
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::prelude::*;
 use floem::views::editor::core::xi_rope::Rope;
 
 use crate::app::{App, background};
+use crate::editor::OpenFile;
 use crate::theme::{self, icon_button, icons};
 
 /// Nobody goes through more matches than this one by one.
 const MOST: usize = 9_999;
 
-#[derive(Clone, Copy)]
 pub struct Find {
+    file: Weak<OpenFile>,
+    scope: Scope,
     pub is_open: RwSignal<bool>,
     query: RwSignal<String>,
     /// Where the matches start.
@@ -24,52 +26,59 @@ pub struct Find {
 }
 
 impl Find {
-    pub fn new() -> Self {
+    /// It ends with `scope`, which is that of the file.
+    pub fn new(scope: Scope, file: Weak<OpenFile>) -> Self {
         Self {
-            is_open: RwSignal::new(false),
-            query: RwSignal::new(String::new()),
-            found: RwSignal::new(Rc::default()),
-            turn: RwSignal::new(0),
-            input: RwSignal::new(None),
+            file,
+            scope,
+            is_open: scope.create_rw_signal(false),
+            query: scope.create_rw_signal(String::new()),
+            found: scope.create_rw_signal(Rc::default()),
+            turn: scope.create_rw_signal(0),
+            input: scope.create_rw_signal(None),
         }
     }
 
-    /// Search again when the query, the file or its text changes.
-    pub fn follow(self, app: App) {
-        Effect::new(move |before: Option<String>| {
-            let query = self.query.get();
-            let file = app.active_file();
-            if let Some(file) = &file {
-                file.revision.track();
-            }
-            self.turn.update(|turn| *turn += 1);
-            let turn = self.turn.get_untracked();
-            let Some(file) = file.filter(|_| self.is_open.get() && !query.is_empty()) else {
-                self.found.set(Rc::default());
+    /// Search again when the query or the text changes, as long as it is open.
+    fn follow(&self, file: &Rc<OpenFile>) {
+        let weak = Rc::downgrade(file);
+        let search = move |before: Option<String>| {
+            let Some(file) = weak.upgrade().filter(|file| file.find.is_open.get()) else { return String::new() };
+            let find = &file.find;
+            let query = find.query.get();
+            file.revision.track();
+            find.turn.update(|turn| *turn += 1);
+            let turn = find.turn.get_untracked();
+            if query.is_empty() {
+                find.found.set(Rc::default());
                 return query;
-            };
+            }
             let is_typed = before.is_some_and(|before| before != query);
-            let (text, wanted) = (file.text(), query.clone());
+            let (text, wanted, weak) = (file.text(), query.clone(), weak.clone());
             background(
-                app.scope,
+                find.scope,
                 move || matches(&text, &wanted),
                 move |found| {
-                    if self.turn.get_untracked() == turn {
-                        self.found.set(Rc::new(found));
-                        if is_typed {
-                            self.go(app, |found, (start, _)| found.partition_point(|at| *at < start));
-                        }
+                    let Some(file) = weak.upgrade().filter(|file| file.find.turn.get_untracked() == turn) else {
+                        return;
+                    };
+                    file.find.found.set(Rc::new(found));
+                    if is_typed {
+                        file.find.go(|found, (start, _)| found.partition_point(|at| *at < start));
                     }
                 },
             );
             query
-        });
+        };
+        Effect::new(search);
     }
 
     /// Open the bar with what is selected, if that is part of a line.
-    pub fn open(self, app: App) {
-        let Some(file) = app.active_file_untracked() else { return };
+    pub fn open(&self, app: App) {
+        let Some(file) = self.file.upgrade() else { return };
         let text = file.text();
+        // Otherwise with what was looked for last, here or in another file.
+        self.query.set(app.wanted.get_untracked());
         if let Some((start, end)) = file.selected().filter(|(start, end)| start < end && end - start < 200) {
             let selected = text.slice_to_cow(start..end);
             if !selected.contains('\n') {
@@ -77,45 +86,47 @@ impl Find {
             }
         }
         self.is_open.set(true);
+        let input = self.input;
         Timer::next_frame(move || {
-            if let Some(input) = self.input.get_untracked() {
+            if let Some(input) = input.get_untracked() {
                 input.request_focus();
             }
         });
     }
 
-    pub fn close(self, app: App) {
+    fn close(&self, app: App) {
+        app.wanted.set(self.query.get_untracked());
         self.is_open.set(false);
-        if let Some(file) = app.active_file_untracked() {
+        if let Some(file) = self.file.upgrade() {
             file.focus();
         }
     }
 
-    fn step(self, app: App, forward: bool) {
+    fn step(&self, forward: bool) {
         if forward {
-            self.go(app, |found, (_, end)| found.partition_point(|at| *at < end));
+            self.go(|found, (_, end)| found.partition_point(|at| *at < end));
         } else {
-            self.go(app, |found, (start, _)| found.partition_point(|at| *at < start) + found.len() - 1);
+            self.go(|found, (start, _)| found.partition_point(|at| *at < start) + found.len() - 1);
         }
     }
 
     /// Select the match that `pick` chooses by what is selected now. The first
     /// follows the last.
-    fn go(self, app: App, pick: impl FnOnce(&[usize], (usize, usize)) -> usize) {
-        let (Some(file), found) = (app.active_file_untracked(), self.found.get_untracked()) else { return };
+    fn go(&self, pick: impl FnOnce(&[usize], (usize, usize)) -> usize) {
+        let (Some(file), found) = (self.file.upgrade(), self.found.get_untracked()) else { return };
         if !found.is_empty() {
             let start = found[pick(&found, file.selected().unwrap_or_default()) % found.len()];
             file.select(start, start + self.query.with_untracked(String::len));
         }
     }
 
-    fn status(self, app: App) -> String {
+    fn status(&self) -> String {
         let found = self.found.get();
         if found.is_empty() {
             return if self.query.with(String::is_empty) { String::new() } else { "No matches".into() };
         }
         let more = if found.len() == MOST { "+" } else { "" };
-        let selected = app.active_file().and_then(|file| file.selected());
+        let selected = self.file.upgrade().and_then(|file| file.selected());
         match selected.and_then(|(start, _)| found.binary_search(&start).ok()) {
             Some(at) => format!("{} of {}{more}", at + 1, found.len()),
             None => format!("{}{more} matches", found.len()),
@@ -139,20 +150,31 @@ fn matches(text: &Rope, wanted: &str) -> Vec<usize> {
     found
 }
 
-pub fn view(app: App) -> impl IntoView {
-    let find = app.find;
-    let input = TextInput::new(find.query).placeholder("Find");
-    let id = input.view_id();
-    find.input.set(Some(id));
+/// Only there while it is open.
+pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
+    file.find.follow(file);
+    let (is_open, file) = (file.find.is_open, file.clone());
+    Stack::new()
+        .children(move || is_open.get().then(|| bar(app, file.clone())).into_iter().collect::<Vec<_>>())
+        .style(|s| s.width_full().flex_shrink(0.0))
+}
+
+fn bar(app: App, file: Rc<OpenFile>) -> impl IntoView {
+    let id = file.id;
+    let input = TextInput::new(file.find.query).placeholder("Find");
+    let view = input.view_id();
+    file.find.input.set(Some(view));
+    let on = || file.clone();
+    let (pressed_in, told, up, down, closed) = (on(), on(), on(), on(), on());
     let input = input
-        .on_event_cont(listener::FocusGained, move |_, _| app.keyboard.set(Some(id)))
+        .on_event_cont(listener::FocusGained, move |_, _| app.has_keyboard(id, view))
         .on_event_with_config(
             listener::KeyDown,
             EventCallbackConfig { phases: Phases::CAPTURE_AND_TARGET },
             move |_, pressed| {
                 match pressed.event.key {
-                    Key::Named(NamedKey::Enter) => find.step(app, !pressed.event.modifiers.shift()),
-                    Key::Named(NamedKey::Escape) => find.close(app),
+                    Key::Named(NamedKey::Enter) => pressed_in.find.step(!pressed.event.modifiers.shift()),
+                    Key::Named(NamedKey::Escape) => pressed_in.find.close(app),
                     _ => return EventPropagation::Continue,
                 }
                 EventPropagation::Stop
@@ -163,23 +185,21 @@ pub fn view(app: App) -> impl IntoView {
     Stack::horizontal()
         .children((
             input,
-            Label::new(move || find.status(app))
+            Label::new(move || told.find.status())
                 .style(move |s| s.apply(theme::shortened()).flex_grow(1.0).padding_left(6.0).color(app.colors().muted)),
-            icon_button(app, || icons::UP, || "Previous match (Shift+Enter)", move || find.step(app, false)),
-            icon_button(app, || icons::DOWN, || "Next match (Enter)", move || find.step(app, true)),
-            icon_button(app, || icons::CLOSE, || "Close (Esc)", move || find.close(app)),
+            icon_button(app, || icons::UP, || "Previous match (Shift+Enter)", move || up.find.step(false)),
+            icon_button(app, || icons::DOWN, || "Next match (Enter)", move || down.find.step(true)),
+            icon_button(app, || icons::CLOSE, || "Close (Esc)", move || closed.find.close(app)),
         ))
         .style(move |s| {
             s.width_full()
                 .height(theme::STRIP)
-                .flex_shrink(0.0)
                 .gap(4.0)
                 .padding_left(12.0)
                 .padding_right(6.0)
                 .items_center()
                 .border_bottom(1.0)
                 .border_color(app.colors().rule)
-                .apply_if(!find.is_open.get() || app.active_file().is_none(), |s| s.hide())
         })
 }
 

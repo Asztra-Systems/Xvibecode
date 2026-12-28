@@ -436,6 +436,10 @@ fn own_key(app: App, terminal: &Rc<Terminal>, pressed: &KeyboardEvent) -> bool {
             paste(app, terminal);
             return true;
         }
+        Key::Named(NamedKey::Enter) if terminal.state.get_untracked() == State::Waiting => {
+            app.start_terminal(terminal);
+            return true;
+        }
         Key::Named(NamedKey::PageUp) if held == Modifiers::SHIFT => Scroll::PageUp,
         Key::Named(NamedKey::PageDown) if held == Modifiers::SHIFT => Scroll::PageDown,
         Key::Named(NamedKey::Enter) if matches!(terminal.state.get_untracked(), State::Ended(_)) => {
@@ -545,7 +549,7 @@ pub fn view(app: App, terminal: &Rc<Terminal>) -> impl IntoView + use<> {
             committed.type_in(text.clone().into_bytes());
         })
         .on_event_cont(listener::FocusGained, move |_, _| {
-            app.keyboard.set(Some(id));
+            app.has_keyboard(gained.id, id);
             id.window().set_ime_allowed(true);
             place_input_method(&gained);
             gained.has_keyboard.set(true);
@@ -635,13 +639,21 @@ pub fn view(app: App, terminal: &Rc<Terminal>) -> impl IntoView + use<> {
     Stack::vertical().children((screen, end_bar(app, terminal))).style(|s| s.size_full().min_width(0.0).min_height(0.0))
 }
 
-/// Says how the shell ended, below what it wrote.
+/// Says how the shell ended, below what it wrote, or that it waits to be started.
 fn end_bar(app: App, terminal: &Rc<Terminal>) -> impl IntoView + use<> {
-    let (id, state) = (terminal.id, terminal.state);
-    let how = move || if let State::Ended(how) = state.get() { how } else { String::new() };
+    let (id, state, waiting) = (terminal.id, terminal.state, terminal.clone());
+    let how = move || match state.get() {
+        State::Ended(how) => how,
+        State::Waiting => format!("{} is not running. Nothing starts by itself.", waiting.shell.name),
+        _ => String::new(),
+    };
+    let starting = terminal.clone();
+    let start = button(app, "Start", Weight::Quiet, move || app.start_terminal(&starting))
+        .style(move |s| s.apply_if(state.with(|state| *state != State::Waiting), |s| s.hide()));
     Stack::horizontal()
         .children((
             Label::new(how).style(|s| s.apply(theme::wrapped()).flex_grow(1.0).flex_basis(0.0)),
+            start,
             button(app, "Close", Weight::Quiet, move || _ = app.close(Closing::Tab(id))),
         ))
         .style(move |s| {
@@ -656,7 +668,7 @@ fn end_bar(app: App, terminal: &Rc<Terminal>) -> impl IntoView + use<> {
                 .color(c.muted)
                 .border_top(1.0)
                 .border_color(c.rule)
-                .apply_if(!state.with(|state| matches!(state, State::Ended(_))), |s| s.hide())
+                .apply_if(!state.with(|state| matches!(state, State::Ended(_) | State::Waiting)), |s| s.hide())
         })
 }
 

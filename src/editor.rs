@@ -21,6 +21,7 @@ use floem::views::editor::text_document::TextDocument;
 
 use crate::app::{App, Id, background, next_id};
 use crate::disk::{self, Contents, Trouble};
+use crate::find::Find;
 use crate::theme;
 
 /// Typing after such a pause is undone by itself.
@@ -38,7 +39,7 @@ pub struct OpenFile {
     /// The document outlives every view of it.
     document: RwSignal<Rc<TextDocument>>,
     editor: RefCell<Option<Editor>>,
-    /// Where it was scrolled to when another file came to the front.
+    /// Where it is scrolled to, also while it is hidden.
     scrolled: Cell<Vec2>,
     /// The version that was last read or saved here.
     disk: RefCell<Contents>,
@@ -51,6 +52,7 @@ pub struct OpenFile {
     /// The text is nowhere on disk.
     pub unsaved: RwSignal<bool>,
     pub trouble: RwSignal<Option<Trouble>>,
+    pub find: Find,
     saving: Cell<bool>,
     /// Told whether the text is on disk once no save is running.
     waiting: RefCell<Vec<OnSaved>>,
@@ -61,7 +63,7 @@ pub struct OpenFile {
 impl OpenFile {
     pub fn new(scope: Scope, root: Id, path: PathBuf, disk: Contents) -> Rc<Self> {
         let document = scope.enter(|| Rc::new(TextDocument::new(scope, disk.text.clone())));
-        let file = Rc::new(Self {
+        let file = Rc::new_cyclic(|file| Self {
             id: next_id(),
             root,
             path,
@@ -75,6 +77,7 @@ impl OpenFile {
             last_edit: Cell::new((0, Instant::now())),
             unsaved: scope.create_rw_signal(false),
             trouble: scope.create_rw_signal(None),
+            find: Find::new(scope, file.clone()),
             saving: Cell::default(),
             waiting: RefCell::default(),
             save_again: Cell::default(),
@@ -125,17 +128,33 @@ impl OpenFile {
         }
     }
 
-    /// A hidden editor has no size, and so forgets where it was scrolled to.
-    pub fn keep_scroll(&self) {
-        if let Some(editor) = self.editor() {
-            self.scrolled.set(editor.viewport.get_untracked().origin().to_vec2());
-        }
-    }
-
+    /// Back to where it was scrolled to: a hidden editor has no size, and so forgets it.
     pub fn restore_scroll(&self) {
         if let Some(editor) = self.editor() {
             editor.scroll_to.set(Some(self.scrolled.get()));
         }
+    }
+
+    /// Floem shows the caret again with every new style, which a new size brings as well.
+    /// Only a caret that moved may scroll the text.
+    fn hold_scroll(self: &Rc<Self>, editor: &Editor) {
+        let (file, viewport) = (self.clone(), editor.viewport);
+        Effect::new(move |_| {
+            let shown = viewport.get();
+            if shown.area() > 0.0 {
+                file.scrolled.set(shown.origin().to_vec2());
+            }
+        });
+        let (file, cursor, style) = (self.clone(), editor.cursor, editor.es);
+        // Effects run in the order they were made in, so this one is after Floem's.
+        Effect::new(move |before: Option<Cursor>| {
+            style.track();
+            let cursor = cursor.get();
+            if before.is_some_and(|before| before == cursor) {
+                file.restore_scroll();
+            }
+            cursor
+        });
     }
 
     /// Whether the text is on disk. Undoing everything counts as well.
@@ -367,9 +386,14 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
             .smart_tab(true)
     });
     file.editor.replace(Some(editor.editor().clone()));
-    let focused = editor.editor().editor_view_id;
+    editor.editor().cx.get().enter(|| file.hold_scroll(editor.editor()));
+    let (id, focused) = (file.id, editor.editor().editor_view_id);
     editor
-        .on_event_cont(listener::FocusGained, move |_, _| app.keyboard.set(focused.get_untracked()))
+        .on_event_cont(listener::FocusGained, move |_, _| {
+            if let Some(view) = focused.get_untracked() {
+                app.has_keyboard(id, view);
+            }
+        })
         .accessible_label(disk::name(&file.path))
         .style(move |s| s.size_full().color(app.colors().text))
 }

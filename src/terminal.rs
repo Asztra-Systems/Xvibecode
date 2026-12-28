@@ -17,8 +17,11 @@ use std::{env, mem, thread};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::{Config, Osc52, Term};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, Rgb, StdSyncHandler};
 use floem::ViewId;
 use floem::prelude::*;
@@ -189,6 +192,8 @@ pub type Grid = Term<Answers>;
 pub enum State {
     /// It starts once it is known how much fits.
     New,
+    /// It starts when someone says so. This is what is left of one from last time.
+    Waiting,
     Running,
     /// How it ended, or why it did not start.
     Ended(String),
@@ -199,7 +204,7 @@ pub struct Terminal {
     pub root: Id,
     /// Where the shell was started. It may be somewhere else by now.
     pub folder: PathBuf,
-    shell: &'static Shell,
+    pub shell: &'static Shell,
     /// Ends when the terminal is closed.
     scope: Scope,
     /// What the program calls itself, or the name of the shell.
@@ -274,16 +279,23 @@ impl Terminal {
         self.state.with_untracked(|state| *state == State::Running)
     }
 
+    /// Start the shell of one that waits. It is as large as it was shown last.
+    pub fn begin(&self) {
+        if let Some(waiting) = self.waiting.take() {
+            self.start(waiting);
+        }
+    }
+
     /// Make it this large. The first time this also starts the shell.
     pub fn resize(&self, size: Size) {
         let before = mem::replace(&mut *self.shared.size.lock().unwrap(), size);
-        if let Some(waiting) = self.waiting.take() {
-            self.start(waiting);
+        if self.state.with_untracked(|state| *state == State::New) {
+            self.begin();
         } else if before != size {
             // Without its threads there is only the grid left.
             match self.is_live() {
                 true => _ = self.shared.input.try_send(Input::Resize),
-                false => self.grid.lock().resize(size),
+                false => resize_grid(&mut self.grid.lock(), size),
             }
         }
     }
@@ -370,7 +382,7 @@ fn run(
         return Err(format!("{} is not there any more.", disk::shown(folder)));
     }
     let size = *shared.size.lock().unwrap();
-    grid.lock().resize(size);
+    resize_grid(&mut grid.lock(), size);
     let PtyPair { slave, master } = open_pty(size)?;
     let (reader, writer) = (master.try_clone_reader().map_err(says)?, master.take_writer().map_err(says)?);
     let mut command = CommandBuilder::new(&shell.program);
@@ -450,6 +462,76 @@ fn look_for_libraries_here(allowed: bool) {
     unsafe { windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW(folder) };
 }
 
+/// With another width the lines wrap at other places, and the grid lets go of what is
+/// selected. The same text is selected again, except for a block, which is none then.
+/// The top of what is seen stays there too, unless that is the end.
+fn resize_grid(grid: &mut Grid, size: Size) {
+    let top = Line(-(grid.grid().display_offset() as i32));
+    let top = (top < Line(0)).then(|| in_text(grid, Point::new(top, Column(0))));
+    let selected = grid.selection.as_ref().and_then(|selection| selection.to_range(&*grid));
+    let wraps = size.columns() != grid.columns() && !grid.mode().contains(TermMode::ALT_SCREEN);
+    let ends = selected.filter(|range| wraps && !range.is_block);
+    let ends = ends.map(|range| [range.start, range.end].map(|end| in_text(grid, end)));
+    grid.resize(size);
+    if let Some([start, end]) = ends
+        && let (Some(start), Some(end)) = (in_grid(grid, start), in_grid(grid, end))
+    {
+        let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+        selection.update(end, Side::Right);
+        grid.selection = Some(selection);
+    }
+    if let Some(top) = top.and_then(|top| in_grid(grid, top)) {
+        let back = grid.grid().display_offset() as i32;
+        grid.scroll_display(Scroll::Delta(-top.line.0 - back));
+    }
+}
+
+/// How many cells of a row have text, and whether its line goes on in the next one.
+fn row(grid: &Grid, line: Line) -> (usize, bool) {
+    let last = grid.grid()[line][grid.last_column()].flags;
+    // A wide character that did not fit leaves a cell.
+    let left = usize::from(last.contains(Flags::LEADING_WIDE_CHAR_SPACER));
+    (grid.columns() - left, last.contains(Flags::WRAPLINE) && line < grid.bottommost_line())
+}
+
+/// The first row of the line that this row is part of.
+fn first_row(grid: &Grid, mut line: Line) -> Line {
+    while line > grid.topmost_line() && row(grid, line - 1).1 {
+        line -= 1;
+    }
+    line
+}
+
+/// A place in the text, however it wraps: how many lines below the one with the cursor,
+/// and how many cells into its line.
+fn in_text(grid: &Grid, at: Point) -> (i32, usize) {
+    let (first, cursor) = (first_row(grid, at.line), first_row(grid, grid.grid().cursor.point.line));
+    let ends = |from: Line, to: Line| (from.0..to.0).filter(|line| !row(grid, Line(*line)).1).count() as i32;
+    let before: usize = (first.0..at.line.0).map(|line| row(grid, Line(line)).0).sum();
+    (ends(cursor, first) - ends(first, cursor), before + at.column.0)
+}
+
+fn in_grid(grid: &Grid, (lines, mut cells): (i32, usize)) -> Option<Point> {
+    let mut line = first_row(grid, grid.grid().cursor.point.line);
+    for _ in 0..-lines {
+        // It can have left the lines that are kept.
+        line = first_row(grid, (line > grid.topmost_line()).then(|| line - 1)?);
+    }
+    for _ in 0..lines {
+        while row(grid, line).1 {
+            line += 1;
+        }
+        line = (line < grid.bottommost_line()).then(|| line + 1)?;
+    }
+    loop {
+        match row(grid, line) {
+            (wide, _) if cells < wide => return Some(Point::new(line, Column(cells))),
+            (wide, true) => (line, cells) = (line + 1, cells - wide),
+            (_, false) => return Some(Point::new(line, grid.last_column())),
+        }
+    }
+}
+
 fn read(mut from: impl Read, to: &SyncSender<Vec<u8>>) {
     let mut buffer = vec![0; READ];
     while let Ok(length @ 1..) = from.read(&mut buffer) {
@@ -492,7 +574,7 @@ fn write(from: &Receiver<Input>, mut to: impl Write, grid: &FairMutex<Grid>, sha
                 // Several can wait while a divider is dragged. Only the last one counts.
                 let wanted = *shared.size.lock().unwrap();
                 if mem::replace(&mut size, wanted) != wanted {
-                    grid.lock().resize(wanted);
+                    resize_grid(&mut grid.lock(), wanted);
                     if let Pty::Open(pty) = &*shared.pty.lock().unwrap() {
                         let _ = pty.resize(wanted.into());
                     }
@@ -506,7 +588,6 @@ fn write(from: &Receiver<Input>, mut to: impl Write, grid: &FairMutex<Grid>, sha
 
 #[cfg(test)]
 mod tests {
-    use alacritty_terminal::index::{Column, Line};
     use floem::window::Theme;
 
     use super::*;
@@ -519,6 +600,57 @@ mod tests {
         assert_eq!(clean_title("  \t ", shell), shell);
         assert_eq!(clean_title("✳ Claude\u{7}\n Code", shell), "✳ Claude Code");
         assert_eq!(clean_title(&"x".repeat(5000), shell).len(), 100);
+    }
+
+    #[test]
+    fn what_is_selected_stays_so_in_any_size() {
+        let terminal = Terminal::new(Scope::new(), 0, PathBuf::new(), &shells()[0], ACCENTS[0].colors(Theme::Dark));
+        let mut grid = terminal.grid.lock();
+        grid.resize(Size { columns: 80, rows: 10 });
+        let mut text = String::new();
+        for line in 0..40 {
+            let more = ["x".repeat(line * 7 % 190), "日本語 ".repeat(line % 23), String::new()];
+            text += &format!("<{line}> {}{}|\r\n", more[line % 3], "end");
+        }
+        Processor::<StdSyncHandler>::new().advance(&mut *grid, text.as_bytes());
+        let find = |grid: &Grid, what: &str| {
+            let mut found = None;
+            for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+                let cells: Vec<_> = (0..what.len()).map(|at| grid.grid()[Line(line)][Column(at)].c).collect();
+                if cells.iter().collect::<String>() == what {
+                    found = Some(Point::new(Line(line), Column(0)));
+                }
+            }
+            found.expect("a line that begins like this")
+        };
+        let mut selection = Selection::new(SelectionType::Simple, find(&grid, "<11>"), Side::Left);
+        selection.update(Point::new(find(&grid, "<36>").line, Column(3)), Side::Right);
+        grid.selection = Some(selection);
+        let before = grid.selection_to_string().expect("some text");
+        assert!(before.starts_with("<11>") && before.ends_with("<36>") && before.contains("日本語"));
+        for (columns, rows) in [(31, 10), (200, 4), (80, 30), (7, 3), (120, 25), (80, 10)] {
+            resize_grid(&mut grid, Size { columns, rows });
+            assert_eq!(grid.selection_to_string().as_ref(), Some(&before), "{columns} x {rows}");
+        }
+        // So does what is at the top, as long as there is enough below it.
+        let top = |grid: &Grid| {
+            let line = Line(-(grid.grid().display_offset() as i32));
+            (0..4).map(|at| grid.grid()[line][Column(at)].c).collect::<String>()
+        };
+        let back = -find(&grid, "<12>").line.0;
+        grid.scroll_display(Scroll::Delta(back));
+        for (columns, rows) in [(31, 10), (200, 4), (45, 12), (80, 10)] {
+            resize_grid(&mut grid, Size { columns, rows });
+            assert_eq!(top(&grid), "<12>", "{columns} x {rows}");
+        }
+        grid.scroll_display(Scroll::Bottom);
+        resize_grid(&mut grid, Size { columns: 50, rows: 10 });
+        assert_eq!(grid.grid().display_offset(), 0);
+        resize_grid(&mut grid, Size { columns: 80, rows: 10 });
+        // The cursor can be above what is selected.
+        Processor::<StdSyncHandler>::new().advance(&mut *grid, b"\x1b[H");
+        resize_grid(&mut grid, Size { columns: 60, rows: 12 });
+        assert_eq!(grid.selection_to_string(), Some(before));
     }
 
     #[test]

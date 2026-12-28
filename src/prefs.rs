@@ -1,5 +1,5 @@
 //! What this user decided, kept in their own local folder and never in a
-//! project: how the window looks, and which folders are trusted.
+//! project: how the window looks, which folders are trusted, and what was open last.
 
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -12,8 +12,18 @@ use crate::theme::{ACCENTS, Accent};
 const TRUSTED: &str = "trusted";
 const RESTRICTED: &str = "restricted";
 
-/// The two small files are read again for each question, since another window
-/// may have written them.
+/// What was open in a window, and where. Only paths, and nothing of what was in them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Workspace {
+    pub roots: Vec<PathBuf>,
+    /// What [`Layout::write`](crate::layout::Layout::write) makes of it.
+    pub layout: String,
+}
+
+const WORKSPACE: &str = "xvibecode workspace 1";
+
+/// The small files are read again for each question, since another window may have
+/// written them.
 #[derive(Clone)]
 pub struct Prefs {
     /// Without one nothing is remembered. A folder that others can write to
@@ -73,6 +83,26 @@ impl Prefs {
 
     pub fn set_accent(&self, accent: &Accent) -> io::Result<()> {
         self.replace("accent.txt", &format!("{}\n", accent.name))
+    }
+
+    /// What was open last. Nothing if there is no record that can be read.
+    pub fn workspace(&self) -> Option<Workspace> {
+        let text = fs::read_to_string(self.folder().ok()?.join("workspace.txt")).ok()?;
+        let mut rest = text.strip_prefix(WORKSPACE)?.strip_prefix('\n')?;
+        let mut roots = Vec::new();
+        while let Some((root, after)) = rest.strip_prefix("root ").and_then(|line| line.split_once('\n')) {
+            roots.push(PathBuf::from(root));
+            rest = after;
+        }
+        (!roots.is_empty()).then(|| Workspace { roots, layout: rest.into() })
+    }
+
+    pub fn set_workspace(&self, workspace: &Workspace) -> io::Result<()> {
+        let mut text = format!("{WORKSPACE}\n");
+        for root in workspace.roots.iter().filter_map(|root| root.to_str()).filter(|root| !root.contains('\n')) {
+            text += &format!("root {root}\n");
+        }
+        self.replace("workspace.txt", &(text + &workspace.layout))
     }
 
     /// The decision about exactly this resolved folder. None was made, or none
@@ -154,6 +184,29 @@ mod tests {
         fs::create_dir(&file).unwrap();
         assert_eq!(prefs.trust(root), None);
         assert!(prefs.set_trust(root, true).is_err());
+    }
+
+    #[test]
+    fn a_workspace_is_remembered_and_a_damaged_one_is_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::in_folder(folder.path().join("prefs"));
+        assert_eq!(prefs.workspace(), None);
+        for roots in [vec![PathBuf::from("/a b"), PathBuf::from("/root é")], vec!["/c".into()]] {
+            let workspace = Workspace { roots, layout: "tabs 1 0 used\nfile /a b/root x\n".into() };
+            prefs.set_workspace(&workspace).unwrap();
+            assert_eq!(prefs.workspace(), Some(workspace));
+        }
+        for damaged in [
+            &b""[..],
+            b"\xFF\0",
+            b"xvibecode workspace 1",
+            b"xvibecode workspace 1\ntabs 0 0\n",
+            b"xvibecode workspace 2\nroot /c\n",
+        ] {
+            fs::write(folder.path().join("prefs/workspace.txt"), damaged).unwrap();
+            assert_eq!(prefs.workspace(), None, "{damaged:?}");
+        }
+        assert_eq!(prefs.trust(Path::new("/c")), None, "to be open is not to be trusted");
     }
 
     #[test]

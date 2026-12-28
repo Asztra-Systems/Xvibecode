@@ -441,6 +441,7 @@ pub mod icons {
         PANEL "panel-bottom"
         PLUS "plus"
         REFRESH "refresh-cw"
+        REOPEN "history"
         RESTORE "copy"
         RIGHT "chevron-right"
         SIDEBAR "panel-left"
