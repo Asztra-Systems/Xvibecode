@@ -324,7 +324,9 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
         if is_chosen {
             start = index;
         }
-        let check = icon(app, || icons::CHECK, 14.0, |c| c.accent_text).style(|s| s.margin_left(floem::unit::Auto));
+        // Only where it is shown. A view that never gets into the window is never freed.
+        let check = is_chosen
+            .then(|| icon(app, || icons::CHECK, 14.0, |c| c.accent_text).style(|s| s.margin_left(floem::unit::Auto)));
         let row = row_button(app, Menu::ROW, choose)
             .children(accent.map(|accent| theme::swatch(app, move || accent)).into_iter().collect::<Vec<_>>())
             .children((
@@ -333,7 +335,7 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
                 Label::new(note)
                     .style(move |s| s.apply(shortened()).flex_shrink(50.0).font_size(12.0).color(app.colors().subtle)),
             ))
-            .children(is_chosen.then_some(check).into_iter().collect::<Vec<_>>())
+            .children(check.into_iter().collect::<Vec<_>>())
             .semantics(move |node| {
                 if accent.is_some() {
                     node.set_role(Role::MenuItemRadio);

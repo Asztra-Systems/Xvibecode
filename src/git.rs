@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::disk;
+use crate::disk::{self, Contents};
 
 /// More than this of a list of changes is not taken in.
 const MOST_STATUS: usize = 64 * 1024 * 1024;
@@ -314,7 +314,7 @@ impl Place {
                     add(&["--no-index", "--"]);
                     call.arguments.extend([itself.into(), OsString::from("-")]);
                     call.fine = &[0, 1];
-                    call.input = Some(text.clone());
+                    call.input = Some(text.bytes());
                 }
             }
             if matches!(side, Side::Staged | Side::Unstaged | Side::Conflict) {
@@ -731,7 +731,7 @@ pub enum Side {
     /// Nothing and the working tree.
     Untracked,
     /// The working tree and what the editor has.
-    Unsaved(Vec<u8>),
+    Unsaved(Contents),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1301,7 +1301,7 @@ pub mod tests {
         assert_eq!(staged.lines, [line(Mark::Same, 1, 1), line(Mark::Added, 0, 2)]);
         let unstaged = test.diff(&place, "src/main.rs", &Side::Unstaged);
         assert_eq!(marked(&unstaged), [" one", " staged", "+later"]);
-        let editor = Side::Unsaved(b"ONE\nstaged\nlater\n".to_vec());
+        let editor = Side::Unsaved(Contents { text: "ONE\nstaged\nlater\n".into(), bom: false });
         assert_eq!(marked(&test.diff(&place, "src/main.rs", &editor)), ["-one", "+ONE", " staged", " later"]);
 
         test.commit(&place, "staged").unwrap();

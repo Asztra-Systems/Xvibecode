@@ -1,7 +1,7 @@
 //! Search in all the open folders. It takes the place of the tree for as long as it is open.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -23,12 +23,12 @@ const PAUSE: Duration = Duration::from_millis(150);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Row {
     Root(Id, String),
-    File { root: Id, path: PathBuf, count: usize },
-    Line { root: Id, path: PathBuf, line: Rc<Line> },
+    File { root: Id, path: Rc<Path>, count: usize },
+    Line { root: Id, path: Rc<Path>, line: Rc<Line> },
 }
 
 /// A file and its lines.
-type Matches = (Id, PathBuf, Vec<Rc<Line>>);
+type Matches = (Id, Rc<Path>, Vec<Rc<Line>>);
 
 #[derive(Clone, Copy)]
 pub struct Search {
@@ -106,7 +106,7 @@ impl Search {
         }
         self.is_open.set(false);
         self.stop();
-        self.show(app, Vec::new());
+        self.clear(app);
         if let Some(before) = self.before.get_untracked() {
             app.keyboard.set(Some(before));
         }
@@ -127,7 +127,7 @@ impl Search {
     fn ask(self, app: App) {
         self.stop();
         if self.query.with_untracked(String::is_empty) {
-            return self.show(app, Vec::new());
+            return self.clear(app);
         }
         self.is_old.set(true);
         let turn = self.turn.get_untracked();
@@ -142,7 +142,7 @@ impl Search {
         self.stop();
         let query = self.query.get_untracked();
         if query.is_empty() {
-            return self.show(app, Vec::new());
+            return self.clear(app);
         }
         let roots =
             app.roots.with_untracked(|roots| roots.iter().map(|root| (root.id, root.path.clone())).collect::<Vec<_>>());
@@ -159,7 +159,7 @@ impl Search {
         };
         let end = move |end| {
             if self.is_old.get_untracked() {
-                self.show(app, Vec::new());
+                self.clear(app);
             }
             self.end.set(Some(end));
         };
@@ -168,28 +168,37 @@ impl Search {
 
     fn add(self, app: App, new: Vec<Found>) {
         let roots = self.roots.get_untracked();
-        let mut all = if self.is_old.get_untracked() { Vec::new() } else { self.found.get_untracked() };
-        all.extend(
-            new.into_iter().map(|found| {
-                (roots[found.root].0, found.path, found.lines.into_iter().map(Rc::new).collect::<Vec<_>>())
-            }),
-        );
         let order = |root: Id| roots.iter().position(|(id, _)| *id == root);
-        all.sort_by(|(root, path, _), (other, second, _)| (order(*root), path).cmp(&(order(*other), second)));
-        self.show(app, all);
+        let is_old = self.is_old.get_untracked();
+        self.found.update(|all| {
+            if is_old {
+                all.clear();
+            }
+            for Found { root, path, lines } in new {
+                let at = all.partition_point(|(other, before, _)| (order(*other), &**before) < (Some(root), &*path));
+                all.insert(at, (roots[root].0, path.into(), lines.into_iter().map(Rc::new).collect()));
+            }
+        });
+        self.show(app);
     }
 
-    fn show(self, app: App, found: Vec<Matches>) {
+    fn clear(self, app: App) {
+        self.found.set(Vec::new());
+        self.show(app);
+    }
+
+    fn show(self, app: App) {
         let mut rows = Vec::new();
-        for (root, path, lines) in &found {
-            if !matches!(rows.last(), Some(Row::Line { root: last, .. }) if last == root) {
-                rows.push(Row::Root(*root, app.root(*root).map(|root| app.root_name(&root)).unwrap_or_default()));
+        self.found.with_untracked(|found| {
+            for (root, path, lines) in found {
+                if !matches!(rows.last(), Some(Row::Line { root: last, .. }) if last == root) {
+                    rows.push(Row::Root(*root, app.root(*root).map(|root| app.root_name(&root)).unwrap_or_default()));
+                }
+                rows.push(Row::File { root: *root, path: path.clone(), count: lines.len() });
+                rows.extend(lines.iter().map(|line| Row::Line { root: *root, path: path.clone(), line: line.clone() }));
             }
-            rows.push(Row::File { root: *root, path: path.clone(), count: lines.len() });
-            rows.extend(lines.iter().map(|line| Row::Line { root: *root, path: path.clone(), line: line.clone() }));
-        }
+        });
         self.is_old.set(false);
-        self.found.set(found);
         if self.chosen.with_untracked(|chosen| chosen.as_ref().is_some_and(|chosen| !rows.contains(chosen))) {
             self.chosen.set(None);
         }

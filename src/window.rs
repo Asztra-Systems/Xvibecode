@@ -36,9 +36,9 @@ const NARROW: f64 = 300.0;
 pub fn view(app: App) -> impl IntoView {
     let width = RwSignal::new(EXPLORER.0);
     let shows_folders = move || app.sidebar.get() && app.has_roots();
-    let sidebar = Stack::new().children((explorer::view(app), search::view(app), source::view(app))).style(move |s| {
-        let c = app.colors();
-        s.apply(theme::pane(c, c.explorer))
+    let parts = (theme::outline(app), explorer::view(app), search::view(app), source::view(app));
+    let sidebar = Stack::new().children(parts).style(move |s| {
+        s.apply(theme::pane(app.colors().explorer))
             .width(width.get())
             .max_width(50.pct())
             .height_full()
@@ -270,12 +270,9 @@ fn group(app: App, key: Part) -> impl IntoView {
             .justify_center()
             .apply_if(!is_empty.get(), |s| s.hide())
     });
-    Stack::vertical().children((tabs(app, key), empty)).style(move |s| {
-        let c = app.colors();
-        match place.get() {
-            Some(place) => s.apply(theme::pane(c, c.editor)).apply(at(place)),
-            None => s.hide(),
-        }
+    Stack::vertical().children((theme::outline(app), tabs(app, key), empty)).style(move |s| match place.get() {
+        Some(place) => s.apply(theme::pane(app.colors().editor)).apply(at(place)),
+        None => s.hide(),
     })
 }
 

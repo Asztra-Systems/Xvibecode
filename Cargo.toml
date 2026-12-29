@@ -45,6 +45,9 @@ base64 = "0.22"
 # browser, and ends Git together with what it started. The standard library can do
 # none of it.
 windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_OpenGL",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Console",
@@ -57,6 +60,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 # Files on the clipboard, as File Explorer puts them there. Floem has it already.
 clipboard-win = { version = "5", features = ["std"] }
+# Asks whether OpenGL can draw the window. Floem draws with it already.
+wgpu = { version = "27", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
 # Puts the icon into the program file.
@@ -75,3 +80,15 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# Most of the program is in these and hardly any of its work, so they are made small. It
+# is as fast as without this, and a tenth smaller.
+[profile.release.package]
+xvibecode = { opt-level = "s" }
+floem = { opt-level = "s" }
+floem_style = { opt-level = "s" }
+naga = { opt-level = "s" }
+resvg = { opt-level = "s" }
+usvg = { opt-level = "s" }
+wgpu-core = { opt-level = "s" }
+wgpu-hal = { opt-level = "s" }

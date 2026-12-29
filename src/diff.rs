@@ -288,7 +288,7 @@ impl App {
             Between::Unstaged => Side::Unstaged,
             Between::Untracked => Side::Untracked,
             Between::Unsaved => match Effect::untrack(|| diff.open_file(self)) {
-                Some(file) => Side::Unsaved(file.bytes()),
+                Some(file) => Side::Unsaved(file.contents()),
                 // Without an editor, there is nothing that is not saved.
                 None => return diff.found.set(Some(Ok(Rc::new(git::Diff::nothing())))),
             },
@@ -414,7 +414,7 @@ pub fn view(app: App, diff: &Rc<Diff>) -> impl IntoView + use<> {
         Effect::new(move |_| caret.set(moved.cursor.with(|cursor| moved.line_of_offset(cursor.offset()))));
     });
     let label = diff.clone();
-    let text = text
+    let text = editor::blink_with_keyboard(text)
         .on_event_cont(listener::FocusGained, move |_, _| {
             if let Some(view) = focused.get_untracked() {
                 app.has_keyboard(id, view);

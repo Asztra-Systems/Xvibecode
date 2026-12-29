@@ -19,6 +19,8 @@ use floem::ui_events::keyboard::Code;
 use floem::ui_events::pointer::{
     PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo, PointerState, PointerType,
 };
+use floem::views::editor::core::cursor::{Cursor, CursorAffinity, CursorMode};
+use floem::views::editor::core::selection::{SelRegion, Selection};
 use floem::window::Theme;
 use tempfile::TempDir;
 
@@ -544,6 +546,104 @@ fn undo_goes_back_step_by_step() {
         test.control("y");
         assert_eq!(line(&file), expected);
     }
+}
+
+#[test]
+fn tab_and_shift_tab_move_lines_by_the_steps_of_the_file() {
+    let mut test = Test::new();
+    let (plain, back) = (Modifiers::default(), Modifiers::SHIFT);
+    let tabs = "if:\n\tone\n\t\ttwo\n";
+    // The text, what is selected, the keys, and both afterwards.
+    let cases = [
+        // A file without steps gets four spaces, and a blank line none.
+        ("one\r\n\r\ntwo\r\n", (0, 12), plain, "    one\r\n\r\n    two\r\n", (0, 20)),
+        ("one\n", (1, 1), plain, "o   ne\n", (4, 4)),
+        ("one\n", (4, 4), back, "one\n", (4, 4)),
+        (tabs, (4, 15), plain, "if:\n\t\tone\n\t\t\ttwo\n", (4, 17)),
+        (tabs, (4, 15), back, "if:\none\n\ttwo\n", (4, 13)),
+        (tabs, (12, 12), back, "if:\n\tone\n\ttwo\n", (11, 11)),
+        (tabs, (3, 3), plain, "if:\t\n\tone\n\t\ttwo\n", (4, 4)),
+        // The selection ends where the last line begins, so that one stays.
+        ("a:\n  b:\n    c\nd\n", (0, 14), plain, "  a:\n    b:\n      c\nd\n", (0, 20)),
+        // Only a part of a line, and one that is between two steps.
+        ("{\n    one\n  two\n}", (7, 8), plain, "{\n        one\n  two\n}", (11, 12)),
+        ("{\n    one\n      two\n}", (18, 19), back, "{\n    one\n    two\n}", (16, 17)),
+        // It ends behind a letter of two bytes, or within the space that goes away.
+        ("a café b\n", (2, 7), plain, "    a café b\n", (6, 11)),
+        ("    café", (4, 9), back, "café", (0, 5)),
+        ("    a\n    b\n", (2, 8), back, "a\nb\n", (0, 2)),
+        // The space before the lines of a comment is no step.
+        ("/*\n * é\n */\nx\n", (13, 13), plain, "/*\n * é\n */\n    x\n", (17, 17)),
+    ];
+    for (number, (before, selected, keys, after, then)) in cases.into_iter().enumerate() {
+        fs::write(test.path(&format!("left/app/{number}.txt")), before).unwrap();
+        let file = test.file("left/app", &format!("{number}.txt"));
+        file.select(selected.0, selected.1);
+        test.key(Key::Named(NamedKey::Tab), keys);
+        assert_eq!((text(&file).as_str(), file.selected()), (after, Some(then)), "{number}");
+        test.control("z");
+        assert_eq!((text(&file).as_str(), unsaved(&file)), (before, false), "{number}");
+    }
+    // What was selected upward goes on from there.
+    let file = test.file("left/app", "3.txt");
+    file.select(15, 4);
+    test.key(Key::Named(NamedKey::Tab), plain);
+    test.key(Key::Named(NamedKey::ArrowDown), back);
+    assert_eq!(file.selected(), Some((10, 17)));
+    // Each line keeps its own ending, however often.
+    fs::write(test.path("left/app/ends.txt"), "a\nb\r\n\r\nc\r\n").unwrap();
+    let file = test.file("left/app", "ends.txt");
+    file.select(0, 10);
+    for (keys, expected) in [
+        (plain, "    a\n    b\r\n\r\n    c\r\n"),
+        (plain, "        a\n        b\r\n\r\n        c\r\n"),
+        (back, "    a\n    b\r\n\r\n    c\r\n"),
+    ] {
+        test.key(Key::Named(NamedKey::Tab), keys);
+        assert_eq!((text(&file).as_str(), file.selected()), (expected, Some((0, expected.len()))));
+    }
+    // Several places at once: what is selected in two lines, and two carets.
+    fs::write(test.path("left/app/more.txt"), "one two\nthree\nfour\n").unwrap();
+    let file = test.file("left/app", "more.txt");
+    let choose = |places: [(usize, usize); 2]| {
+        let mut all = Selection::new();
+        for (start, end) in places {
+            all.add_region(SelRegion::new(start, end, CursorAffinity::Backward, None));
+        }
+        file.editor().unwrap().cursor.set(Cursor::new(CursorMode::Insert(all), None, None));
+    };
+    let chosen = || match file.editor().unwrap().cursor.get_untracked().mode {
+        CursorMode::Insert(all) => all.regions().iter().map(|region| (region.start, region.end)).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    choose([(0, 3), (18, 14)]);
+    test.key(Key::Named(NamedKey::Tab), plain);
+    assert_eq!((text(&file).as_str(), chosen()), ("    one two\nthree\n    four\n", vec![(0, 7), (26, 18)]));
+    test.control("z");
+    choose([(1, 1), (8, 8)]);
+    test.key(Key::Named(NamedKey::Tab), plain);
+    assert_eq!((text(&file).as_str(), chosen()), ("o   ne two\n    three\nfour\n", vec![(4, 4), (15, 15)]));
+    test.control("z");
+    assert_eq!(text(&file), "one two\nthree\nfour\n");
+}
+
+#[test]
+fn only_the_caret_with_the_keyboard_blinks() {
+    let mut test = Test::new();
+    let files = [test.file("left/app", "src/main.rs"), test.file("left/app", "notes é ✓.txt")];
+    let blinks =
+        || files.each_ref().map(|file| file.editor().unwrap().cursor_info.blink_timer.get_untracked().is_some());
+    assert_eq!(blinks(), [false, true]);
+    // Also when the other text changes and its caret with it.
+    files[0].select(3, 3);
+    test.settle();
+    assert_eq!(blinks(), [false, true]);
+    test.file("left/app", "src/main.rs");
+    assert_eq!(blinks(), [true, false]);
+    test.terminal("left/app");
+    assert_eq!(blinks(), [false, false]);
+    test.file("left/app", "notes é ✓.txt");
+    assert_eq!(blinks(), [false, true]);
 }
 
 #[test]

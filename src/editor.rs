@@ -1,6 +1,7 @@
 //! One open file: its live document, what is on disk, and its editor.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -10,10 +11,13 @@ use floem::prelude::*;
 use floem::text::FamilyOwned;
 use floem::views::editor::Editor;
 use floem::views::editor::actions::CommonAction;
+use floem::views::editor::command::CommandExecuted;
 use floem::views::editor::core::command::EditCommand;
 use floem::views::editor::core::cursor::{Cursor, CursorAffinity, CursorMode};
+use floem::views::editor::core::editor::EditType;
+use floem::views::editor::core::indent::{IndentStyle, auto_detect_indent_style};
 use floem::views::editor::core::register::Register;
-use floem::views::editor::core::selection::Selection;
+use floem::views::editor::core::selection::{SelRegion, Selection};
 use floem::views::editor::core::xi_rope::Rope;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::text::{Document, SimpleStyling, WrapMethod};
@@ -111,7 +115,7 @@ impl OpenFile {
     /// How the text is written to disk.
     pub fn format(&self) -> String {
         self.revision.track();
-        Contents { text: self.text(), bom: self.disk.borrow().bom }.format()
+        self.contents().format()
     }
 
     fn document(&self) -> Rc<TextDocument> {
@@ -123,10 +127,8 @@ impl OpenFile {
     }
 
     /// All of it as it would be written.
-    pub fn bytes(&self) -> Vec<u8> {
-        let mut bytes = if self.disk.borrow().bom { disk::BOM.to_vec() } else { Vec::new() };
-        bytes.extend_from_slice(String::from(&self.text()).as_bytes());
-        bytes
+    pub fn contents(&self) -> Contents {
+        Contents { text: self.text(), bom: self.disk.borrow().bom }
     }
 
     pub fn editor(&self) -> Option<Editor> {
@@ -206,8 +208,7 @@ impl OpenFile {
         self.saving.set(true);
         self.save_again.set(false);
         let (path, expected) = (self.path.get_untracked(), self.disk.borrow().clone());
-        let new = Contents { text: self.text(), bom: expected.bom };
-        let file = self.clone();
+        let (new, file) = (self.contents(), self.clone());
         // What was written comes back with the answer. An edit made since then
         // differs from it and so stays unsaved.
         let write = move || disk::save(&path, &new, &expected).map(|()| new);
@@ -284,9 +285,7 @@ impl OpenFile {
 
     /// Write the text to another path. The file and its trouble stay as they are.
     pub fn save_copy(self: &Rc<Self>, target: PathBuf, then: impl FnOnce(Result<(), Trouble>) + 'static) {
-        let (contents, original) =
-            (Contents { text: self.text(), bom: self.disk.borrow().bom }, self.path.get_untracked());
-        let file = self.clone();
+        let (contents, original, file) = (self.contents(), self.path.get_untracked(), self.clone());
         background(
             self.scope,
             move || disk::save_copy(&target, &contents, &original),
@@ -371,7 +370,8 @@ impl OpenFile {
     /// Make the text that of another version, as one edit that can be undone.
     fn show(self: &Rc<Self>, version: Contents) {
         let Some(editor) = self.editor() else { return };
-        let (old, new) = (String::from(&self.text()), String::from(&version.text));
+        let whole = |text: &Rope| text.iter_chunks(..).collect::<Vec<_>>().concat();
+        let (old, new) = (whole(&self.text()), whole(&version.text));
         let (start, end, replacement) = difference(&old, &new);
         let (selected, top) = (self.selected().unwrap_or_default(), editor.viewport.get_untracked().origin().to_vec2());
         // Made in the editor, the edit knows where it was when it is undone.
@@ -397,6 +397,64 @@ impl OpenFile {
             self.revision.update(|revision| *revision += 1);
         }
         self.settle(version);
+    }
+
+    /// What Tab does, and Shift+Tab with `is_back`. A step is a tab or some spaces, as the file has it. Floem would
+    /// always take four spaces, and the line below the selected ones too.
+    fn indent(&self, editor: &Editor, is_back: bool) {
+        let CursorMode::Insert(selection) = editor.cursor.get_untracked().mode else { return };
+        let text = self.text();
+        // One space is what the lines of a comment begin with, and more than four are several steps.
+        let step = auto_detect_indent_style(&text)
+            .filter(|style| matches!(style, IndentStyle::Tabs | IndentStyle::Spaces(2..=4)));
+        let step = step.unwrap_or(IndentStyle::DEFAULT_INDENT).as_str();
+        let start_of = |offset| text.offset_of_line(text.line_of_offset(offset));
+        if let Some(caret) = selection.current_caret().filter(|_| !is_back) {
+            return self.document().receive_char(editor, &step[(caret - start_of(caret)) % step.len()..]);
+        }
+        let mut lines = BTreeSet::new();
+        for region in selection.regions() {
+            let (first, last) = (text.line_of_offset(region.min()), text.line_of_offset(region.max()));
+            // A selection that ends where a line begins has nothing of it.
+            let is_over = last > first && text.offset_of_line(last) == region.max();
+            lines.extend(first..=last - usize::from(is_over));
+        }
+        // Where something goes away, how much, and what comes there.
+        let mut edits = Vec::new();
+        let is_typed = selection.is_caret() && !is_back;
+        if is_typed {
+            let column = |caret| (caret - start_of(caret)) % step.len();
+            edits.extend(selection.regions().iter().map(|caret| (caret.start, 0, &step[column(caret.start)..])));
+        }
+        for line in lines.into_iter().filter(|_| !is_typed) {
+            let start = text.offset_of_line(line);
+            let line = text.slice_to_cow(start..text.offset_of_line(line + 1));
+            let there = line.len() - line.trim_start_matches(&step[..1]).len();
+            let over = there % step.len();
+            match is_back {
+                true if there > 0 => edits.push((start, if over > 0 { over } else { step.len() }, "")),
+                false if !line.trim().is_empty() => edits.push((start, 0, &step[over..])),
+                _ => {}
+            }
+        }
+        if edits.is_empty() {
+            return;
+        }
+        let moved = |offset: usize| {
+            let before = edits.iter().take_while(|(at, ..)| *at < offset || is_typed && *at == offset);
+            let (gone, new) = before
+                .fold((0, 0), |(gone, new), (at, less, more)| (gone + less.min(&(offset - at)), new + more.len()));
+            offset - gone + new
+        };
+        let mut after = Selection::new();
+        for region in selection.regions() {
+            after.add_region(SelRegion::new(moved(region.start), moved(region.end), region.affinity, None));
+        }
+        end_undo_step(editor, &self.document());
+        let places =
+            edits.iter().map(|(at, gone, new)| (Selection::region(*at, at + gone, CursorAffinity::Backward), *new));
+        self.document().edit(&mut places.collect::<Vec<_>>().into_iter(), EditType::Indent);
+        editor.cursor.set(Cursor::new(CursorMode::Insert(after), None, None));
     }
 
     pub fn select(&self, start: usize, end: usize) {
@@ -494,6 +552,25 @@ pub fn colored(app: App, style: EditorCustomStyle) -> EditorCustomStyle {
         .preedit_underline_color(c.text)
 }
 
+/// Floem lets the caret of every editor blink, and each time the whole window is drawn. It is only seen in the one that
+/// has the keyboard, so the others are kept from it.
+pub fn blink_with_keyboard(text: TextEditor) -> impl IntoView {
+    let (editor, caret) = (text.editor(), text.editor().cursor_info.clone());
+    let (timer, has_keyboard) = (caret.blink_timer, editor.cx.get().create_rw_signal(false));
+    editor.cx.get().enter(|| {
+        Effect::new(move |_| {
+            if timer.get().is_some() && !has_keyboard.get() {
+                timer.set(None);
+            }
+        });
+    });
+    text.on_event_cont(listener::FocusGained, move |_, _| {
+        has_keyboard.set(true);
+        caret.reset();
+    })
+    .on_event_cont(listener::FocusLost, move |_, _| has_keyboard.set(false))
+}
+
 pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     let (keys, typed) = (KeypressMap::default(), file.clone());
     let editor = TextEditor::with_key_handler("", move |editor, pressed: &KeypressKey| {
@@ -502,6 +579,10 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
         let now = editor.get_untracked();
         if caret_of(&now) != caret || at.elapsed() > PAUSE {
             end_undo_step(&now, &typed.document());
+        }
+        if pressed.key == Key::Named(NamedKey::Tab) && (pressed.modifiers - Modifiers::SHIFT).is_empty() {
+            typed.indent(&now, pressed.modifiers.shift());
+            return CommandExecuted::Yes;
         }
         keys.handle_keypress(editor, &in_small_letters(pressed))
     });
@@ -520,7 +601,7 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     file.editor.replace(Some(editor.editor().clone()));
     editor.editor().cx.get().enter(|| file.hold_scroll(editor.editor()));
     let (id, focused, path) = (file.id, editor.editor().editor_view_id, file.path);
-    editor
+    blink_with_keyboard(editor)
         .on_event_cont(listener::FocusGained, move |_, _| {
             if let Some(view) = focused.get_untracked() {
                 app.has_keyboard(id, view);

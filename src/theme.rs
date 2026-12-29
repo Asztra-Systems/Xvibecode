@@ -4,12 +4,14 @@
 //! reaches everything that is open without making it anew.
 
 use alacritty_terminal::vte::ansi::NamedColor;
+use floem::context::PaintCx;
+use floem::kurbo::{ParamCurve, PathSeg, Shape, Stroke};
 use floem::prelude::*;
 use floem::style::{BoxShadow, Style, TextOverflow};
 use floem::taffy::Overflow;
 use floem::text::{FONT_CONTEXT, FontWeight, OverflowWrap, WordBreak};
-use floem::views::PlaceholderTextClass;
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
+use floem::views::{Canvas, PlaceholderTextClass};
 use floem::window::Theme;
 
 use crate::app::App;
@@ -22,6 +24,8 @@ pub const STRIP: f64 = 40.0;
 pub const FOOTER: f64 = 26.0;
 /// Around the panes and between them.
 pub const GAP: f64 = 8.0;
+/// The corners of a pane.
+const ROUND: f64 = 12.0;
 
 /// What the packaged font lacks comes from the system's own.
 pub const INTERFACE: &str = "eXposition Sans, Segoe UI, Segoe UI Symbol, sans-serif";
@@ -362,7 +366,8 @@ pub fn register_fonts() {
 /// What all of the window inherits.
 pub fn window(c: &'static Colors) -> Style {
     Style::new()
-        .background(c.window)
+        // As a shadow it reaches a pixel over the edges. There is nothing below that may shine through there.
+        .apply_box_shadows(vec![BoxShadow::new().color(c.window).spread(1.0)])
         .color(c.text)
         .font_family(INTERFACE.to_owned())
         .font_size(13.0)
@@ -374,8 +379,30 @@ pub fn window(c: &'static Colors) -> Style {
         .class(ScrollHandleClass, |s| s.background(c.scrollbar).border_radius(3.0))
 }
 
-pub fn pane(c: &Colors, fill: Color) -> Style {
-    Style::new().background(fill).border(1.0).border_color(c.ring).border_radius(12.0).min_width(0.0).min_height(0.0)
+/// With room for its [`outline`].
+pub fn pane(fill: Color) -> Style {
+    Style::new().background(fill).padding(1.0).border_radius(ROUND).min_width(0.0).min_height(0.0)
+}
+
+/// The line around a pane. A border looks the same, but takes the graphics card through all that is inside of it as
+/// well, each time the window is drawn. So this is its sides and its corners, one by one.
+pub fn outline(app: App) -> impl IntoView {
+    let paint = move |cx: &mut PaintCx, _| {
+        let (color, line) = (app.colors().ring, Stroke::new(1.0));
+        let around = cx.layout_rect_local.inset(-0.5).to_rounded_rect(ROUND - 0.5);
+        for part in around.path_segments(0.01) {
+            match part {
+                // A corner has round ends, which are half as long as the line is wide.
+                PathSeg::Line(side) if side.length() > 1.0 => {
+                    let end = 0.5 / side.length();
+                    cx.stroke(&side.subsegment(end..1.0 - end), color, &line);
+                }
+                PathSeg::Line(_) => {}
+                corner => cx.stroke(&corner, color, &line),
+            }
+        }
+    };
+    Canvas::new(paint).style(|s| s.absolute().inset(0.0).pointer_events_none())
 }
 
 /// Floats above the panes.

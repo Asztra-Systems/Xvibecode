@@ -8,6 +8,14 @@ The explorer is on the left and the work area on the right. There, files and ter
 
 The line below everything says whether the file you are in is **Saved**, **Unsaved** or **Not saved**, which means that saving it failed or has to wait for a decision. Its right side shows the encoding, the line endings, and the [branch](#use-git) of the repository you are in. For a terminal, the line shows the folder it was started in.
 
+## Install and remove
+
+The setup program for Windows 11 x64 installs Xvibecode for your user, without administrator rights, in `%LOCALAPPDATA%\Programs\Xvibecode`. **Xvibecode** is then in the Start menu and under **Installed apps**. Nothing else on the computer changes: no file types, no `PATH`, nothing that starts with Windows and nothing that looks for updates.
+
+To upgrade, run a newer setup program. To remove it, use **Installed apps**. If Xvibecode is open, both ask you to save your work and close it, and wait. Your settings and the last workspace stay in `%LOCALAPPDATA%\Xvibecode` either way. Delete that folder to begin anew.
+
+[Git for Windows](https://git-scm.com/downloads/win) is needed for [Source Control](#use-git) only. Everything else works without it.
+
 ## Work in several folders
 
 Choose **Open folder**, or start Xvibecode with folders as arguments. The folder button with a plus above the explorer puts another one in the same window. Each gets a heading in the explorer. Where two have the same name, the heading and the tabs show as much of the path as tells them apart.
@@ -142,6 +150,8 @@ The list follows a save, a change by another program, and a commit or another br
 
 Click a file in the explorer to open it in a tab, beside the file you used last. Opening it again shows the same tab, wherever that is, with its undo history. A dot marks unsaved changes.
 
+**Tab** moves the lines you have selected to the right and **Shift+Tab** to the left. A step is what the file already uses: a tab, or two, three or four spaces. A file without any gets four spaces. Without a selection, **Tab** fills up to the next step and **Shift+Tab** moves the line. With several cursors or selections, it applies to each.
+
 Saving is always up to you. A save keeps the file's line endings, byte order mark and permissions. The new version is written beside the file and then takes its place. If you keep typing during a save, the later text stays unsaved.
 
 ### When another program changes something
@@ -158,7 +168,7 @@ Closing a tab, a folder or the window with unsaved changes asks whether to **Sav
 
 ## Terminals
 
-Right-click a folder and choose **Open Terminal Here**. On a file, that is the folder it is in. **Ctrl+Shift+`** or the plus above a terminal starts one in the folder you are working in, and asks which one if that is unclear. The arrow beside the plus lists the folders and the shells that are installed. The shell you choose there is used from then on.
+Right-click a folder and choose **Open Terminal Here**. On a file, that is the folder it is in. **Ctrl+Shift+`** or the plus above a terminal starts one in the folder you are working in, and asks which one if that is unclear. The arrow beside the plus lists the folders and the shells that are installed. The shell you choose there is used from then on. A new terminal takes `PATH` from the settings of Windows. It finds what you have just installed, and not what was added to `PATH` only in the shell that Xvibecode was started from.
 
 In a folder that is not trusted, Xvibecode first shows where the shell would start and what the trust is for. **Cancel** starts nothing. A shell can do everything that you can, also outside of its folder. If you take the trust back, no more terminals start there, and you are asked whether to end those that run. Restricting a folder does not confine them.
 
@@ -221,6 +231,7 @@ Both choices are remembered apart. The keyboard, selection, scroll position and 
 | **Ctrl+F** | Find in the file. **Enter** and **Shift+Enter** go to the next and previous match, **Esc** closes |
 | **Ctrl+Z**, **Ctrl+Y** or **Ctrl+Shift+Z** | Undo, redo |
 | **Ctrl+X**, **Ctrl+C**, **Ctrl+V**, **Ctrl+A** | Cut, copy, paste, select all |
+| **Tab**, **Shift+Tab** | In a file, move the selected lines to the right and to the left |
 | **Ctrl+Tab**, **Ctrl+Shift+Tab** | Next and previous tab of the group |
 | **Ctrl+W** or a middle click | Close the tab |
 | **Ctrl+J** | Show or hide the bottom |

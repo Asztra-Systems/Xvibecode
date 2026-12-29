@@ -34,9 +34,16 @@ use crate::theme::Colors;
 
 /// The lines that are kept once they have left the screen.
 const HISTORY: usize = 5_000;
-/// How many reads of up to this many bytes wait to be parsed.
-const READS: usize = 8;
-const READ: usize = 64 * 1024;
+/// How many reads of up to this many bytes wait to be parsed. A console writes each line by
+/// itself, so most are far shorter.
+const READS: usize = 1024;
+const READ: usize = 4 * 1024;
+/// What follows within such a moment is parsed together.
+const MOMENT: Duration = Duration::from_millis(1);
+/// Once the output has gone on for so long, more than about 80 pictures in a second are more
+/// than anybody can see.
+const FLOOD: Duration = Duration::from_millis(100);
+const PICTURE: Duration = Duration::from_millis(12);
 /// How many inputs wait for a shell that does not read them.
 const INPUTS: usize = 1024;
 
@@ -543,24 +550,33 @@ fn read(mut from: impl Read, to: &SyncSender<Vec<u8>>) {
 
 fn parse(from: &Receiver<Vec<u8>>, grid: &FairMutex<Grid>, shared: &Shared) {
     let mut parser = Processor::<StdSyncHandler>::new();
+    // Since when there was no pause.
+    let mut since = Instant::now();
     loop {
+        let asked = Instant::now();
         // A program can ask to be shown only once it is done. It gets a moment.
         let next = match parser.sync_timeout().sync_timeout() {
-            Some(end) => from.recv_timeout(end.saturating_duration_since(Instant::now())),
+            Some(end) => from.recv_timeout(end.saturating_duration_since(asked)),
             None => from.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
+        if asked.elapsed() > PICTURE {
+            since = Instant::now();
+        }
         let mut grid = grid.lock();
         match &next {
-            Ok(bytes) => parser.advance(&mut *grid, bytes),
+            Ok(bytes) => {
+                parser.advance(&mut *grid, bytes);
+                from.try_iter().take(READS).for_each(|bytes| parser.advance(&mut *grid, &bytes));
+            }
             Err(_) => parser.stop_sync(&mut *grid),
         }
         drop(grid);
-        if parser.sync_timeout().sync_timeout().is_none() {
-            shared.tell_change();
-        }
+        // Of a picture that is not finished nothing is in the grid yet, but others before it can be.
+        shared.tell_change();
         if next == Err(RecvTimeoutError::Disconnected) {
             return;
         }
+        thread::sleep(if since.elapsed() < FLOOD { MOMENT } else { PICTURE });
     }
 }
 
@@ -667,6 +683,27 @@ mod tests {
         }
         assert_eq!(first(), 'h');
         drop(to);
+        parsing.join().unwrap();
+    }
+
+    #[test]
+    fn pictures_are_shown_while_the_next_one_is_on_its_way() {
+        let terminal = Terminal::new(Scope::new(), 0, PathBuf::new(), &shells()[0], ACCENTS[0].colors(Theme::Dark));
+        let (to, from) = sync_channel(READS);
+        let (grid, shared) = (terminal.grid.clone(), terminal.shared.clone());
+        let parsing = thread::spawn(move || parse(&from, &grid, &shared));
+        let writing = thread::spawn(move || {
+            for _ in 0..100 {
+                to.send(b"the end\x1b[?2026l\x1b[?2026hthe beginning".to_vec()).unwrap();
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let mut told = 0;
+        while !writing.is_finished() {
+            told += usize::from(!terminal.shared.is_painted.swap(true, SeqCst));
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(told > 10, "{told}");
         parsing.join().unwrap();
     }
 

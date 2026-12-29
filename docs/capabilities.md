@@ -22,10 +22,11 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 | Changes, diffs, staging and commits for each of several repositories | Yes | Automated tests and the real window, with Git 2.53 |
 | Fetch, pull with fast-forward only, and push | Yes | Automated tests and the real window, with remotes that are folders on this computer |
 | Opening the repository, its pull requests and a comparison on GitHub | Yes | Automated tests of the addresses, and the menu in the real window. No page was opened |
+| A setup program for one user, without administrator rights | Yes | Installed, upgraded and removed on one computer. It is not signed |
 
 ## What was checked
 
-Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test.
+Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test. The dates say when something was checked first. The checks were repeated with this version on December 29, 2026, except for the look of each single icon and the taskbar.
 
 ### Git
 
@@ -43,8 +44,6 @@ Checked on December 28, 2026 with repositories made for it, a test identity, and
 - A commit and a push went through while three terminals wrote without pause and two files had unsaved text, which stayed as it was.
 - A remote with a password in its address showed the address without it.
 - All twelve looks, long names and a window of 620 × 480.
-
-The scenarios below were repeated with this version, except for those with Claude Code.
 
 ### Files, search and changes from outside
 
@@ -120,83 +119,121 @@ Checked on December 27, 2026, and again on December 28 with the terminals built 
 - Open Folder and Save a Copy stayed in front when the main window was clicked, and it took the keyboard back afterwards.
 - Long names, several tabs and a window of 500 × 360, in dark and light. The tab in front stayed in view.
 
+Checked on December 29, 2026:
+
+- **Tab** and **Shift+Tab** in files with tabs, two spaces and four, on one line and on several, and back with undo. The bytes on disk were compared.
+- With several selections, selections that end in an accented letter, and mixed line endings, **Tab** and **Shift+Tab** change the indentation and nothing else.
+- Other programs asked for the picture of the window in each way that Windows has, as for sharing it in a call. They got it, and the window stayed as it was. The same after other sizes, minimizing, maximizing, snapping, another window in front and twenty changes of the theme in a row.
+- With a program made for the test: a driver that says no, fails or does not answer, a picture that the driver does not show, and the message of Windows about a display with 125 % scaling. These are simulations, not other hardware.
+
 The automated tests repeat most of this without a window. They also cover a file that changes during a save, two saves at once, another file with the name a save would use for its draft, a file that disappears, a damaged trust record, and permissions, which stay with a file when it is saved. Those about terminals start real shells. They also cover a folder that is gone, a flood of output, titles and answers that a program asks for, and keys that were pressed in another part of the window.
+
+### Setup
+
+Checked on December 29, 2026 with setup programs made by `packaging/windows/build.ps1`.
+
+- The first installation did not ask for an administrator. It put the program, its notices, one shortcut and one entry under **Installed apps** in place and started nothing. The program was the one that had been packed, byte for byte.
+- From the Start menu, a folder was opened, a file saved and a terminal started in a trusted folder.
+- An older version was replaced, and the same version installed once more. There was still one shortcut and one entry, and preferences and files were as before. As nothing has been released yet, the version of December 28 was packed as the older one.
+- While Xvibecode was open with unsaved text, setup and removal asked to close it and changed nothing. Without a window, they gave up with an error code.
+- Removal took away what setup had put there. A file that was not from it, the preferences and the projects stayed.
+- Without Git, Source Control says that it is missing, and the rest works.
+- A folder with other things in it was left alone. Of two copies in different folders, one was removed and the other stayed complete.
+- The installed program is built from the same source with the same settings as with `cargo build`, except that the folder names Rust writes into it are shortened. It is 26,112 bytes smaller. In single runs, both used 117 MB of working set and 53 MB of private memory with one folder.
 
 ## Performance
 
-Release build on a laptop with an Intel Core i7-13620H, 16 GB of memory and an NVIDIA RTX 4050. Three rounds of five launches with two folders, each after one that did not count. The median is that of the middle round, the worst is that of all.
+Measured on December 29, 2026 with the release build on a laptop with an Intel Core i7-13620H and 16 GB of memory. Its Intel UHD graphics drive the display of 1920 × 1080 at 144 Hz, and there is an NVIDIA RTX 4050 as well. **Before** is the version of December 28, which went through the same steps in turns with this one. Times are medians, with the worst in brackets. A megabyte has 1,048,576 bytes here.
 
-| Measured | Median | Worst |
+### Start and rest
+
+With two folders for the start, seven times each, and two trusted repositories for the rest, five times each and 30 seconds after the start.
+
+| Measured | Before | Now |
 | --- | --- | --- |
-| Start of the process to the window | 452 ms | 466 ms |
-| Start of the process to both folders shown | 671 ms | 715 ms |
-| Start of the process to the first key answered | 705 ms | 750 ms |
-| The same with 5,000 files in one folder | 675 ms | 698 ms |
-| Opening a folder of 5,000 files in the window | 22 ms | 24 ms |
+| Start of the process to the window | 453 ms (490) | 132 ms (137) |
+| Start to both folders shown | 678 ms (733) | 352 ms (381) |
+| Start to the first key answered | 713 ms (767) | 387 ms (416) |
+| Working set | 322 MB | 120 MB |
+| Of that, not shared with other programs | 217 MB | 38 MB |
+| Private memory, used or reserved | 312 MB | 55 MB |
+| System memory used by the graphics card | 262 MB | 94 MB |
+| Handles and threads | 722 and 30 | 337 and 13 |
+| Program file | 32,619,520 bytes | 29,133,312 bytes |
 
-A closed folder with 20,000 files below it caused no additional reads. No other process was started. Idle for 30 seconds, Xvibecode used less than 0.1 seconds of processor time. Its working set was about 316 MB. With the terminals built in, again with the accents and icons, and again with the groups, all of this was the same within a few percent.
+Nearly all of the difference is the way to the graphics card. Before, the library that draws started every driver for Vulkan, Direct3D 12 and OpenGL, for both cards, and used one of them. Now Xvibecode first asks whether OpenGL can do what is needed, and then only that is started. Where it cannot, or where a driver takes more than five seconds to answer, all is as before, and without a graphics card the processor draws. An empty window of this library takes 109 MB with OpenGL, so there is little left to save.
 
-On December 28 the version with file operations and search was started in turns with the one before, 16 times each. The first key was answered after 723 ms with it and 725 ms without (median). Watching the folders and the search add no measurable time to a start, and nothing to the processor time at rest.
+Windows checks a program file that it has not seen before. The first key was then answered after 827 ms, against 1,216 ms before. A start right after the computer was restarted was not measured.
+
+At rest, no other program is started, and the processor is used for less than 1 ms in a second. While the cursor blinks with four files open, it is 6 ms, against 15 ms before, as only the cursor that has the keyboard blinks now. A start without folders reads 0.2 MB from disk, against 13 MB before. A closed folder with 20,000 files below it adds nothing to that.
+
+### Memory while you work
+
+| Open | Working set, before and now | Private memory, before and now |
+| --- | --- | --- |
+| No folder | 317 and 113 MB | 308 and 50 MB |
+| Three repositories | 338 and 134 MB | 318 and 62 MB |
+| The same with four files in four groups, one of them not saved | 359 and 139 MB | 335 and 63 MB |
+| The same with three terminals | 374 and 148 MB | 354 and 79 MB |
+| The same after 40 MB of output in one of them | 389 and 163 MB | 369 and 92 MB |
+| All of that closed again | 370 and 149 MB | 346 and 74 MB |
+| Four terminals that write without pause | 406 and 182 MB | 402 and 124 MB |
+| A text of 16 MB | 375 and 162 MB | 366 and 98 MB |
+
+The shells and what runs in them come on top, about 115 MB for one PowerShell. The full history of a terminal takes 14 MB.
+
+Three repositories were opened, worked in and closed again 20 times in one window, each time with terminals, output, moved tabs, files, a search and changes. The private memory rose from 59 to 84 MB in the first five rounds and stayed between 84 and 92 MB from then on. Before, it rose from 318 to 390 MB and was still rising. No process was left. Handles rose once, from 340 to about 700, when Windows loaded its dialog for folders, which it keeps.
+
+A harder session ran for 42 minutes, until it was stopped by hand: 26 rounds of the same, beside a shell and a full-screen program that wrote all the time and other programs that changed files 20 times a second. With everything closed, the private memory was 102 MB the first time, and between 113 and 130 MB from the second to the eighth. A slow rise over many hours cannot be ruled out. Each time, no process and no watched folder was left.
+
+### Speed while you work
+
+| Measured | Before | Now |
+| --- | --- | --- |
+| A letter in a file to the screen | 5 ms | 5 ms |
+| The same with four files, at 1500 × 900 | 6 ms | 6 ms |
+| The same on the whole screen | 11 to 13 ms | 6 to 11 ms |
+| The same with four files and three idle terminals, at 1720 × 960 | 12 ms | 7 ms |
+| The same beside a terminal that writes without pause | 14 ms (21) | 14 ms (16) |
+| A dragged tab or divider, to the screen | 14 ms (22) | 14 ms (22) |
+| The same beside two terminals that write without pause | 21 ms | 21 ms |
+| 20 MB of output in view, time of the processor and the graphics card | 3.6 and 2.4 s | 1.8 and 1.0 s |
+| The same, hidden | 1.8 s | 0.6 s |
+| Four terminals that write for 20 s, one in view | 19.4 s of the processor | 7.1 s |
+| A text of 16 MB saved, time of the processor and highest private memory | 188 ms, 456 MB | 94 ms, 107 MB |
+| The same changed by another program | 344 ms, 495 MB | 62 ms, 133 MB |
 
 With 25,000 files in the open folders:
 
-| Measured | Median | Worst |
+| Measured | Before | Now |
 | --- | --- | --- |
-| **Ctrl+P** to its list | 8 ms | 22 ms |
-| A letter in it to the new list | 13 ms | 19 ms |
-| The last letter of a search to the first lines, with the 150 ms it waits for more | 165 ms | 179 ms |
-| The same to the end of the search | 0.3 s | 0.4 s |
-| A file made or deleted by another program to the explorer showing it | 90 ms | 93 ms |
-| New text in an open file | 90 ms | 98 ms |
+| **Ctrl+P** to its list | 7 ms (14) | 7 ms (20) |
+| A letter in it to the new list | 13 ms (21) | 13 ms (20) |
+| The last letter of a search to the first lines, with the 150 ms it waits for more | 167 ms | 167 ms |
+| A search that finds 5,000 lines, to its end | 0.48 s | 0.45 s |
+| A file made or deleted by another program to the explorer showing it | 90 ms (91) | 90 ms (91) |
+| New text in an open file | 90 ms (91) | 90 to 97 ms (98) |
+| Opening a folder of 5,000 files in the window | 20 ms (26) | 21 ms (25) |
+| 20,000 small files copied | 10.2 s (10.3) | 10.3 s (10.7) |
 
-A search over files that were made a moment before takes longer the first time, more than 1.5 s for 20,000. **Esc** ended one within 44 ms. When 5,000 files were made and deleted at once, the window answered within 5 ms at worst. It did so within 2 ms while 20,000 small files were copied, which took 9.7 s, against 8.9 s with `robocopy`. Removing the large folder gave back 14 of the 27 MB that the copy had added.
-
-Scrolling 400 steps through 5,000 files of 46 types, the window answered within 2 ms at worst, about as before each type had its icon. The program file has 30.7 MB. File operations, search and following changes added 3.9 MB of that.
+The first search over files that were made a moment before took about 25 s with either version, as Windows checks each of them. **Esc** ends one within 50 ms. While the files were copied, the window answered within 6 ms at worst. `robocopy` needed 9 s for them.
 
 ### Git
-
-On the same day the version with Git was started in turns with the one before, 16 times each, with two trusted repositories. The first key was answered after 707 ms with it and 716 ms without (median), and after 730 and 745 ms at worst. The first Git process starts once the window is there. The program file has 32.6 MB, 1.9 MB more. At rest the working set was 320 to 331 MB.
 
 | Measured | Result |
 | --- | --- |
 | Git processes at the start | Two for each trusted repository, at most four at once, none for a restricted one |
-| The state of two repositories known, after the start of the process | 621 ms |
-| The same for twelve repositories, after the first Git process started | 450 ms |
+| The state of two repositories known, after the start of the process | 270 ms |
+| The same for twelve repositories, after the first Git process started | 357 ms |
 | Git processes in a minute without changes | None |
-| A save or a change by another program to its letter in the explorer | 145 ms, 153 ms at worst. In a repository of 25,000 files 175 and 188 ms |
-| A click to the changes of another file | 6 ms, 7 ms at worst |
-| A difference of 40,000 lines | 8 ms, once Git has it |
-| 5,000 files made and deleted in 1.5 s | 10 Git processes. The window answered within 12 ms at worst |
+| A change by another program to its letter in the explorer | 138 ms (144). In a repository of 25,000 files 166 ms (173) |
+| A click to the changes of another file | 6 ms (7) |
+| A difference of 40,000 lines | 9 ms, once Git has it |
+| 5,000 files made and deleted in 1.8 s | 10 Git processes. The window answered within 12 ms at worst |
 | 5,000 new files that are ignored | No Git process |
-| 20,000 files of a repository changed in 5.8 s | 4 Git processes. The window answered within 2 ms at worst |
-| Staging those 20,000 files | 10 s, nearly all of it Git. The window answered within 21 ms at worst |
-| Working set with the 20,000 changes, and after the folder was removed | 363 and 346 MB |
-
-### Groups and terminals
-
-With several groups, in a window of 1720 × 960:
-
-| Open | Working set | Processor time in 15 s |
-| --- | --- | --- |
-| One file | 341 to 349 MB | 0.08 s |
-| Four files in four groups | 351 to 359 MB | 0.14 s |
-| The same with three terminals, seven groups | 362 to 370 MB | 0.27 s |
-| The same after 200 moves in 24 s | 364 to 373 MB | 0.17 s |
-| All terminals closed again | 324 MB | 0.12 s |
-
-While a tab or a divider is dragged, what it shows follows after 14 ms (median) and 21 ms (worst), and after 28 and 35 ms beside two terminals that write without pause. Terminals were opened, filled, moved and closed 14 times over. Handles and threads were where they had been. Memory went up and down by about 20 MB and did not grow.
-
-With terminals, over 20 seconds each and with one file open. The shells and what runs in them are counted apart.
-
-| Terminals | Xvibecode, working set | Xvibecode, processor time | Shells and programs |
-| --- | --- | --- | --- |
-| None | 322 MB | 0.05 s | None |
-| One idle | 332 MB | 0.06 s | 115 MB, 0.13 s |
-| Four idle | 338 MB | 0.06 s | 457 MB, 0.32 s |
-| Four that write without pause, one in view | 403 MB | 19.5 s, about one core | 503 MB, 67 s |
-| The same four, none in view | 387 MB | 15.1 s | 504 MB, 68 s |
-
-The increase stays, as it is the history of the four terminals. A full one takes about 16 MB. A letter typed in the file showed after 7 ms (median) and 12 ms (worst) without a terminal, and after 14 and 21 ms beside one that wrote without pause.
+| 20,000 files of a repository changed in 5.3 s | 4 Git processes. The window answered within 2 ms at worst |
+| Staging those 20,000 files | 10 s, nearly all of it Git. The window answered within 22 ms at worst |
+| Working set with the 20,000 changes, and after the folder was removed | 137 and 124 MB, against 340 and 344 MB before |
 
 ## Limitations
 
@@ -237,6 +274,7 @@ The increase stays, as it is the history of the four terminals. A full one takes
 **Editing**
 
 - There are no syntax colors, line wrapping, replace or go to line.
+- **Tab** goes by what a file already has. A file without any indentation gets four spaces, also a new `Makefile`, which needs a tab.
 - Find ignores the case of the letters A to Z only.
 - Text that a macro or dictation tool sends as Unicode key events does not arrive, in a file or a terminal. Paste works.
 
@@ -257,11 +295,19 @@ The increase stays, as it is the history of the four terminals. A full one takes
 - A file has one tab. The same file cannot be shown twice.
 - Groups are resized with the mouse only. They keep at least 180 × 120, less if the window is too small for that.
 - Only the last workspace is remembered. Unsaved text, the size of the window, the cursor and scroll positions are not part of it.
+- If the driver resets while Xvibecode runs, the window can end, and what is not saved is lost. This was not tried.
+- The window is drawn with OpenGL. If your driver shows something wrong, set the variable `WGPU_BACKEND` to `vulkan` before you start Xvibecode. It then takes about 200 MB more.
 - Pointing at the maximize button does not offer the Windows 11 snap layouts, and a right click on the title bar opens no menu. Dragging to the top and **Windows+Left** do work.
 - The explorer is resized with the mouse only.
-- **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs. In a file, **Tab** and **Shift+Tab** both insert a tab.
+- **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs.
 - Icons go by the name only, and cannot be changed. For an ending that several programs use, one was chosen. Folders have the same icon.
 - The interface is set in eXposition Sans, which has the letters of most European languages in Latin script. Others, such as Greek and Cyrillic, come from the fonts of Windows.
 - In the light theme, the edges of some file icons are a little darker than they were drawn.
 
-**Untested**: Codex and other command-line agents, which were not installed, input methods for Chinese, Japanese and Korean, other keyboard layouts, display scaling above 100 %, several monitors, screen readers, network drives, fetching and pushing over a network, other versions of Git and Windows, macOS and Linux.
+**Setup**
+
+- The setup program is not signed. Windows warns about it when it comes from the internet.
+- It was tried only where Rust and Visual Studio are installed. The program asks for no library that Windows does not bring along.
+- It does not look for updates, and does not make Xvibecode the program for any kind of file.
+
+**Untested**: Codex and other command-line agents, which were not installed, input methods for Chinese, Japanese and Korean, other keyboard layouts, real displays with scaling above 100 %, several monitors, other graphics cards, sharing the window in a real call, the lock screen, Remote Desktop, a computer that wakes up with Xvibecode open, screen readers, network drives, fetching and pushing over a network, other versions of Git and Windows, macOS and Linux.

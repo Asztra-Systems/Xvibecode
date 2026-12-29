@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -115,7 +116,7 @@ fn picture<T: EventListener>(grid: &Term<T>, c: &Colors) -> Picture {
     let content = grid.renderable_content();
     let (offset, own) = (content.display_offset as i32, content.colors);
     let mut picture = Picture::default();
-    // Whether the last run is still open, where it ends and its look.
+    // Where the last run ends, if more letters can follow in it.
     let mut open: Option<(usize, usize)> = None;
     let cursor = Some(content.cursor).filter(|cursor| cursor.shape != CursorShape::Hidden);
     for indexed in content.display_iter {
@@ -149,20 +150,23 @@ fn picture<T: EventListener>(grid: &Term<T>, c: &Colors) -> Picture {
             continue;
         }
         let width = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-        let mut run = run_of(cell, color);
-        if let Some((parts, strength)) = block(cell.c).filter(|_| run.text != " ") {
+        let marks = cell.zerowidth().unwrap_or_default();
+        let is_hidden = cell.flags.contains(Flags::HIDDEN) || cell.c.is_control();
+        // Of a blank there is nothing to draw.
+        let mut letter = Some(cell.c).filter(|letter| !is_hidden && (*letter != ' ' || !marks.is_empty()));
+        if let Some((parts, strength)) = letter.and_then(block) {
             let (place, eighth) = (cells(row, column..column + 1), Vec2::new(COLUMN / 8.0, ROW / 8.0));
             picture.blocks.extend(parts.into_iter().map(|part| {
                 let part = Rect::new(part.x0 * eighth.x, part.y0 * eighth.y, part.x1 * eighth.x, part.y1 * eighth.y);
                 (part + place.origin().to_vec2(), color.multiply_alpha(strength))
             }));
-            run.text = " ".into();
+            letter = None;
         }
+        let text = |letter: char| iter::once(letter).chain(marks.iter().copied()).collect();
         if cursor.is_some_and(|cursor| cursor.point == at) {
             let shape = cursor.map_or(CursorShape::Block, |cursor| cursor.shape);
             picture.cursor = Some((row, column..column + width, shape));
-            let covered = Run { color: Run::new("", c.editor).color, ..run.clone() };
-            picture.covered = Some(covered).filter(|run| run.text != " ");
+            picture.covered = letter.map(|letter| Run { text: text(letter), ..look_of(cell, c.editor) });
         }
         for (flag, from_top) in [(Flags::ALL_UNDERLINES, ROW - 2.0), (Flags::STRIKEOUT, ROW / 2.0)] {
             if !cell.flags.intersects(flag) {
@@ -181,18 +185,18 @@ fn picture<T: EventListener>(grid: &Term<T>, c: &Colors) -> Picture {
                 _ => picture.lines.push((row, column..column + width, from_top, color)),
             }
         }
-        let is_one = run.text.chars().count() == 1 && run.text.chars().all(is_regular) && width == 1;
-        match picture.runs.last_mut() {
-            Some((_, _, last)) if is_one && open == Some((row, column)) && last.goes_on(&run) => {
-                last.text += &run.text;
-                open = Some((row, column + 1));
-            }
-            _ if run.text == " " => open = None,
-            _ => {
-                picture.runs.push((row, column, run));
-                open = is_one.then_some((row, column + 1));
-            }
+        let Some(letter) = letter else { continue };
+        let (look, is_one) = (look_of(cell, color), width == 1 && marks.is_empty() && is_regular(letter));
+        if let Some((_, _, last)) = picture.runs.last_mut()
+            && let Some((_, end)) = open.filter(|(same, _)| is_one && *same == row)
+            && last.goes_on(&look)
+        {
+            last.text.extend(iter::repeat_n(' ', column - end));
+            last.text.push(letter);
+        } else {
+            picture.runs.push((row, column, Run { text: text(letter), ..look }));
         }
+        open = is_one.then_some((row, column + 1));
     }
     let (history, screen) = (grid.history_size() as f64, grid.screen_lines() as f64);
     if history > 0.0 {
@@ -202,18 +206,14 @@ fn picture<T: EventListener>(grid: &Term<T>, c: &Colors) -> Picture {
     picture
 }
 
-fn run_of(cell: &Character, color: Color) -> Run {
-    let is_hidden = cell.flags.contains(Flags::HIDDEN) || cell.c.is_control();
-    let mut text = String::from(if is_hidden { ' ' } else { cell.c });
-    if !is_hidden {
-        text.extend(cell.zerowidth().unwrap_or_default());
-    }
+/// A run without its text.
+fn look_of(cell: &Character, color: Color) -> Run {
     Run {
         is_bold: cell.flags.contains(Flags::BOLD),
         // A sign from another font would lean into its neighbors.
         is_italic: cell.flags.contains(Flags::ITALIC) && (is_regular(cell.c) || cell.c.is_alphanumeric()),
         is_wide: cell.flags.contains(Flags::WIDE_CHAR),
-        ..Run::new(text, color)
+        ..Run::new("", color)
     }
 }
 
@@ -694,11 +694,12 @@ mod tests {
 
     #[test]
     fn text_of_one_look_is_drawn_at_once_and_the_rest_in_its_place() {
-        let picture = picture_of("one \x1b[1mtwo\x1b[0m\r\n日x\u{301} é│");
-        let runs: Vec<_> = picture.runs.iter().map(|(row, column, run)| (*row, *column, run.text.trim_end())).collect();
-        assert_eq!(runs, [(0, 0, "one"), (0, 4, "two"), (1, 0, "日"), (1, 2, "x\u{301}"), (1, 4, "é│")]);
+        let picture = picture_of("one \x1b[1mtwo\x1b[0m\r\n日x\u{301} é│\r\na\x1b[31m   \x1b[0mb  ");
+        let runs: Vec<_> = picture.runs.iter().map(|(row, column, run)| (*row, *column, run.text.as_str())).collect();
+        let first = [(0, 0, "one"), (0, 4, "two"), (1, 0, "日"), (1, 2, "x\u{301}"), (1, 4, "é│")];
+        assert_eq!(runs, [&first[..], &[(2, 0, "a   b")]].concat());
         assert!(picture.runs[1].2.is_bold && picture.runs[2].2.is_wide);
-        assert_eq!(picture.cursor.map(|(row, columns, _)| (row, columns)), Some((1, 6..7)));
+        assert_eq!(picture.cursor.map(|(row, columns, _)| (row, columns)), Some((2, 7..8)));
     }
 
     #[test]

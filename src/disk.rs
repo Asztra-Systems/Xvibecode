@@ -2,16 +2,18 @@
 //! the window, and all of it may block, so it runs away from the UI thread.
 
 use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use floem::views::editor::core::xi_rope::Rope;
 
-pub const BOM: &[u8] = b"\xEF\xBB\xBF";
+const BOM: &[u8] = b"\xEF\xBB\xBF";
 /// The editor is slow with larger files, so they are declined.
 const LARGEST: u64 = 16 * 1024 * 1024;
 /// How many names a save tries for its draft.
 const DRAFTS: u32 = 100;
+/// As much of a file as is written or compared at once.
+const PIECE: usize = 64 * 1024;
 
 /// The text of a file, and whether a byte order mark comes before it. Together
 /// they are every byte of the file, so they also tell one version of it from
@@ -28,18 +30,59 @@ impl PartialEq for Contents {
     }
 }
 
+impl Eq for Contents {}
+
+/// Whether two texts are the same, whatever pieces they are in. This is asked after every
+/// edit, so nothing is copied.
 pub fn same_text(one: &Rope, other: &Rope) -> bool {
-    let bytes = |rope: &Rope| rope.iter_chunks(..).flat_map(str::bytes).collect::<Vec<_>>();
-    one.len() == other.len() && bytes(one) == bytes(other)
+    if one.len() != other.len() {
+        return false;
+    }
+    let (mut ones, mut others) = (one.iter_chunks(..), other.iter_chunks(..));
+    let (mut left, mut right): (&[u8], &[u8]) = (&[], &[]);
+    loop {
+        if left.is_empty() {
+            let Some(next) = ones.next() else { return true };
+            left = next.as_bytes();
+        } else if right.is_empty() {
+            let Some(next) = others.next() else { return false };
+            right = next.as_bytes();
+        } else {
+            let both = left.len().min(right.len());
+            // What was not edited is the same piece in both.
+            if left.as_ptr() != right.as_ptr() && left[..both] != right[..both] {
+                return false;
+            }
+            (left, right) = (&left[both..], &right[both..]);
+        }
+    }
 }
 
 impl Contents {
-    fn bytes(&self) -> Vec<u8> {
-        let mut bytes = if self.bom { BOM.to_vec() } else { Vec::new() };
-        for chunk in self.text.iter_chunks(..) {
-            bytes.extend_from_slice(chunk.as_bytes());
+    /// What is in the file, piece by piece.
+    fn pieces(&self) -> impl Iterator<Item = &[u8]> {
+        let mark: &[u8] = if self.bom { BOM } else { &[] };
+        std::iter::once(mark).chain(self.text.iter_chunks(..).map(str::as_bytes))
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        self.pieces().collect::<Vec<_>>().concat()
+    }
+
+    /// Whether this is all that comes from there.
+    fn is_all_of(&self, mut from: impl BufRead) -> io::Result<bool> {
+        for mut piece in self.pieces() {
+            while !piece.is_empty() {
+                let found = from.fill_buf()?;
+                let both = found.len().min(piece.len());
+                if both == 0 || found[..both] != piece[..both] {
+                    return Ok(false);
+                }
+                from.consume(both);
+                piece = &piece[both..];
+            }
         }
-        bytes
+        Ok(from.fill_buf()?.is_empty())
     }
 
     /// The encoding and the first line ending, in a few words.
@@ -119,8 +162,9 @@ pub fn save_copy(target: &Path, contents: &Contents, original: &Path) -> Result<
 }
 
 fn check_unchanged(path: &Path, expected: &Contents) -> Result<(), Trouble> {
-    let expected = expected.bytes();
-    let same = fs::metadata(path)?.len() == expected.len() as u64 && fs::read(path)? == expected;
+    let length: usize = expected.pieces().map(<[u8]>::len).sum();
+    let same = fs::metadata(path)?.len() == length as u64
+        && expected.is_all_of(BufReader::with_capacity(PIECE, File::open(path)?))?;
     if same { Ok(()) } else { Err(Trouble::Changed) }
 }
 
@@ -133,10 +177,12 @@ fn write_beside(
     ready: impl Fn() -> Result<(), Trouble>,
 ) -> Result<(), Trouble> {
     // From here on the draft is ours. Without one there is nothing to clean up.
-    let (draft, mut file) = create_draft(path)?;
+    let (draft, file) = create_draft(path)?;
     let mut is_replacing = false;
     let write = || {
-        file.write_all(&new.bytes())?;
+        let mut to = BufWriter::with_capacity(PIECE, file);
+        new.pieces().try_for_each(|piece| to.write_all(piece))?;
+        let file = to.into_inner().map_err(io::IntoInnerError::into_error)?;
         file.sync_all()?;
         drop(file);
         ready()?;
@@ -309,9 +355,35 @@ mod tests {
             assert_eq!(save(&path, &contents("mine", false), &old), Err(Trouble::Changed));
             assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
         }
+        // So is the last letter of a file that is not read in one go.
+        let long = "x".repeat(3 * PIECE);
+        for (mine, theirs) in [(true, long.clone() + "a"), (false, long.clone() + "b"), (false, long.clone())] {
+            fs::write(&path, &theirs).unwrap();
+            let saved = save(&path, &contents("mine", false), &contents(&(long.clone() + "a"), false));
+            assert_eq!((saved.is_ok(), fs::read_to_string(&path).unwrap() == theirs), (mine, !mine));
+        }
         fs::remove_file(&path).unwrap();
         assert_eq!(save(&path, &contents("mine", false), &old), Err(Trouble::Missing));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_text_is_the_same_in_any_pieces() {
+        let line = "é a line like all the others ✓\r\n";
+        let (text, half) = (line.repeat(301), line.len() * 150);
+        let whole = Rope::from(&text);
+        // What is put together from parts is cut at other places.
+        let mut parts = Rope::from(&text[half..]);
+        parts.edit(0..0, Rope::from(&text[..half]));
+        assert!(same_text(&whole, &parts) && same_text(&whole, &Rope::from(&text)));
+        for at in [3, half + 3, whole.len() - 1] {
+            for (other, same) in [("?", false), (&text[at..at + 1], true)] {
+                parts.edit(at..at + 1, other);
+                assert_eq!((same_text(&whole, &parts), same_text(&parts, &whole)), (same, same), "at {at}");
+            }
+        }
+        assert!(!same_text(&whole, &Rope::from(&text[..half])) && same_text(&Rope::from(""), &Rope::default()));
+        assert_ne!(contents(&text, true), contents(&text, false));
     }
 
     #[test]

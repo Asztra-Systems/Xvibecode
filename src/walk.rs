@@ -4,11 +4,13 @@
 //! What a project ignores is left out, and so are the insides of Git and what package
 //! managers and compilers put beside the sources.
 
+use std::cell::Cell;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use floem::prelude::*;
 use floem::reactive::{ExtSendTrigger, register_ext_trigger};
@@ -18,6 +20,8 @@ use memchr::{memchr, memchr2_iter};
 
 use crate::app::background;
 
+/// The first is shown at once, and then what comes within such a moment together. Every time is work for the window.
+const MOMENT: Duration = Duration::from_millis(50);
 /// More files than this are not offered.
 pub const MOST_FILES: usize = 200_000;
 /// Nobody reads more lines than this.
@@ -84,8 +88,19 @@ impl Walk {
             skipped: AtomicUsize::new(0),
         });
         let take = std::rc::Rc::new(take);
-        let (told, take_some) = (shared.clone(), take.clone());
-        scope.enter(|| shared.changed.on_delivery(move || take_some(told.take())));
+        let (told, take_some, stopped) = (shared.clone(), take.clone(), stop.clone());
+        let next = Cell::new(Instant::now());
+        let deliver = move || {
+            let (told, take_some, stopped) = (told.clone(), take_some.clone(), stopped.clone());
+            let wait = next.get().saturating_duration_since(Instant::now());
+            next.set(Instant::now() + wait + MOMENT);
+            Timer::after(wait, move || {
+                if !stopped.load(SeqCst) {
+                    take_some(told.take());
+                }
+            });
+        };
+        scope.enter(|| shared.changed.on_delivery(deliver));
         let (worker, stopped) = (shared.clone(), stop.clone());
         background(
             scope,

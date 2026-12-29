@@ -768,7 +768,7 @@ fn commit(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
     source.message.set(view.get_untracked());
     let is_focused = RwSignal::new(false);
     let name = by_label.name();
-    let message = message
+    let message = editor::blink_with_keyboard(message)
         .on_event_cont(listener::FocusGained, move |_, _| {
             is_focused.set(true);
             app.keyboard.set(view.get_untracked());
