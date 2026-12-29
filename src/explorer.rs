@@ -804,6 +804,7 @@ impl App {
         if let Some(root) = self.root_of(&path) {
             self.sidebar.set(true);
             self.search.close(self);
+            self.source.close(self);
             self.tree.reveal(&root, path);
             self.tree.focus();
         }
@@ -919,6 +920,7 @@ pub fn view(app: App) -> impl IntoView {
         .children((
             Label::new("Folders").style(|s| s.apply(semibold()).flex_grow(1.0)),
             icon_button(app, || icons::SEARCH, || "Search in all folders (Ctrl+Shift+F)", move || app.search.open(app)),
+            icon_button(app, || icons::BRANCH, || "Source Control (Ctrl+Shift+G)", move || app.source.open(app, None)),
             icon_button(app, || icons::FILE_ADD, || "New file", new_file),
             icon_button(app, || icons::FOLDER_ADD, || "Add a folder", move || app.choose_folder()),
             icon_button(app, || icons::MORE, || "More", more),
@@ -926,9 +928,9 @@ pub fn view(app: App) -> impl IntoView {
         .style(|s| {
             s.width_full().height(theme::STRIP).flex_shrink(0.0).items_center().padding_left(16.0).padding_right(6.0)
         });
-    Stack::vertical()
-        .children((header, list, trust_question(app)))
-        .style(move |s| s.size_full().min_width(0.0).apply_if(app.search.is_open.get(), |s| s.hide()))
+    Stack::vertical().children((header, list, trust_question(app))).style(move |s| {
+        s.size_full().min_width(0.0).apply_if(app.search.is_open.get() || app.source.is_open.get(), |s| s.hide())
+    })
 }
 
 /// Where a name is typed. Enter gives it, and so does going on with something else.
@@ -1066,6 +1068,9 @@ fn entry_view(app: App, row: Row) -> impl IntoView {
         Item::Entry(entry) if entry.kind == Kind::Link => parts.push(aside(app, "link").into_any()),
         _ => {}
     }
+    if let Some(path) = row.path().filter(|_| !is_root) {
+        parts.push(mark(app, path.clone()).into_any());
+    }
     let indent = indent(row.depth, has_arrow);
     let tip = row.path().map(|path| disk::shown(path)).unwrap_or_else(|| name.clone());
     // The file in front is marked, and apart from it the row that the keys act on. Several
@@ -1130,6 +1135,23 @@ fn entry_view(app: App, row: Row) -> impl IntoView {
     theme::tip(app, line, move || tip.clone()).style(|s| s.width_full())
 }
 
+/// What Git says about a file, at the end of its row. A folder only tells that there is
+/// something in it.
+fn mark(app: App, path: PathBuf) -> impl IntoView {
+    let mark = Memo::new(move |_| app.repos.mark(&path));
+    let letter = move || match mark.get() {
+        Some(Some(what)) => what.letter(),
+        Some(None) => "•",
+        None => "",
+    };
+    Label::new(letter).style(move |s| {
+        let c = app.colors();
+        let color = mark.get().flatten().map_or(c.subtle, |what| c.change(what));
+        let s = s.margin_left(floem::unit::Auto).flex_shrink(0.0).font_size(12.0).apply(semibold()).color(color);
+        s.apply_if(mark.with(Option::is_none), |s| s.hide())
+    })
+}
+
 /// A word beside a name.
 fn aside(app: App, text: impl Into<String>) -> impl IntoView {
     Label::new(text.into()).style(move |s| s.apply(shortened()).font_size(12.0).color(app.colors().subtle))
@@ -1176,6 +1198,9 @@ fn row_menu(app: App, row: &Row, at: Point) -> Option<Menu> {
         .item("Copy", "Ctrl+C", move || app.take(How::Copy));
     if is_folder {
         menu = paste_item(app, menu, &root, &folder);
+    }
+    if let Some((repo, name, between)) = Effect::untrack(|| app.change_of(&path)) {
+        menu = menu.rule().item("Show Changes", "", move || app.show_change(&repo, name.clone(), between, true, false));
     }
     Some(
         menu.rule()

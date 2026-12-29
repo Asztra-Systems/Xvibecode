@@ -16,7 +16,7 @@ use floem::style::{CursorStyle, FocusScope};
 use floem::text::FontWeight;
 use floem::ui_events::pointer::PointerButton;
 
-use crate::app::{App, Ask, Closing, Id, Launch, Question, Shown, Tab as Open};
+use crate::app::{App, Ask, Choice, Closing, Id, Launch, Question, Shown, Tab as Open};
 use crate::disk::{self, Kind, Trouble};
 use crate::drag::{self, Aim, Held, To};
 use crate::editor::{self, OpenFile};
@@ -24,7 +24,7 @@ use crate::frame::Menu;
 use crate::layout::{Key as Part, Side, Target};
 use crate::terminal::{State, Terminal};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, row_button, semibold, shortened};
-use crate::{arrange, explorer, find, frame, keys, quick, screen, search};
+use crate::{arrange, diff, explorer, find, frame, keys, quick, screen, search, source};
 
 /// How wide the explorer is at first, at least and at most.
 const EXPLORER: (f64, f64, f64) = (228.0, 180.0, 420.0);
@@ -36,7 +36,7 @@ const NARROW: f64 = 300.0;
 pub fn view(app: App) -> impl IntoView {
     let width = RwSignal::new(EXPLORER.0);
     let shows_folders = move || app.sidebar.get() && app.has_roots();
-    let sidebar = Stack::new().children((explorer::view(app), search::view(app))).style(move |s| {
+    let sidebar = Stack::new().children((explorer::view(app), search::view(app), source::view(app))).style(move |s| {
         let c = app.colors();
         s.apply(theme::pane(c, c.explorer))
             .width(width.get())
@@ -62,6 +62,7 @@ pub fn view(app: App) -> impl IntoView {
             Some(Open::Terminal(terminal)) => {
                 format!("{} - {} - Xvibecode", terminal.title.get(), disk::shown(&terminal.folder.get()))
             }
+            Some(Open::Diff(diff)) => format!("Changes in {} - Xvibecode", diff::path(&diff)),
         })
         // The editor keeps every key it gets, so these are taken before it.
         .on_event_with_config(
@@ -179,11 +180,21 @@ fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
         Key::Character(key) if pressed.modifiers == control | shift && key.eq_ignore_ascii_case("m") => {
             app.open_move_menu();
         }
+        // What a program in a terminal has done is looked at from there.
+        Key::Character(key) if pressed.modifiers == control | shift && key.eq_ignore_ascii_case("g") => {
+            app.source.open(app, None);
+        }
         // The rest is for the shell.
         _ if app.terminal_in_use().is_some() => return false,
         Key::Named(NamedKey::F5) if pressed.modifiers.is_empty() => app.look_again(),
         Key::Character(key) if pressed.modifiers == control | shift && key.eq_ignore_ascii_case("f") => {
             app.search.open(app);
+        }
+        Key::Named(NamedKey::F7) if pressed.modifiers.difference(shift).is_empty() => {
+            let Some(diff) = app.current.get_untracked().and_then(|id| app.tab(id)).and_then(Open::diff) else {
+                return false;
+            };
+            diff.step(pressed.modifiers != shift);
         }
         Key::Character(key) if pressed.modifiers == control => match key.to_ascii_lowercase().as_str() {
             "p" => app.quick.open(app),
@@ -217,7 +228,7 @@ fn work(app: App) -> impl IntoView {
     let layer = || Stack::new().style(|s| s.absolute().inset(0.0).pointer_events_none());
     let work = Stack::new().children((
         layer().keyed_children(move || parts.get(), |key| *key, move |key| group(app, key)),
-        layer().keyed_children(move || app.tabs.get(), Open::id, move |open| contents(app, open)),
+        scoped(layer()).keyed_children(move || app.tabs.get(), Open::id, move |open| contents(app, open)),
         layer().keyed_children(move || dividers.get(), |key| *key, move |key| divider(app, key)),
     ));
     app.work.set(Some(work.view_id()));
@@ -240,7 +251,7 @@ fn at(place: Rect) -> floem::style::Style {
 }
 
 /// Children that come and go end with what they depend on here, and not after it.
-fn scoped(stack: Stack) -> Stack {
+pub fn scoped(stack: Stack) -> Stack {
     stack.view_id().set_scope(Scope::current());
     stack
 }
@@ -298,6 +309,15 @@ fn contents(app: App, open: Open) -> impl IntoView {
                 .into_any()
         }
         Open::Terminal(terminal) => screen::view(app, &terminal).into_any(),
+        Open::Diff(diff) => {
+            let view = diff::view(app, &diff);
+            Effect::new(move |_| {
+                if place.with(Option::is_some) && diff.is_stale() {
+                    app.look_at_diff(&diff);
+                }
+            });
+            view.into_any()
+        }
     };
     Stack::new().children(shown).style(move |s| match place.get() {
         Some(place) => s.apply(at(place)),
@@ -339,6 +359,7 @@ fn dragged(app: App) -> impl IntoView {
                 let name = match &open {
                     Open::File(file) => disk::name(&file.path.get_untracked()),
                     Open::Terminal(terminal) => terminal.title.get_untracked(),
+                    Open::Diff(diff) => Effect::untrack(|| diff.file_name()),
                 };
                 (sign(app, &open), name)
             }
@@ -573,6 +594,7 @@ fn sign(app: App, open: &Open) -> Box<dyn View> {
             theme::file_icon(app, move || disk::name(&path.get())).into_any()
         }
         Open::Terminal(_) => icon(app, || icons::TERMINAL, 15.0, |c| c.muted).into_any(),
+        Open::Diff(_) => icon(app, || icons::BRANCH, 15.0, |c| c.muted).into_any(),
     }
 }
 
@@ -582,6 +604,7 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
     let name = Memo::new(move |_| match &named {
         Open::File(file) => disk::name(&file.path.get()),
         Open::Terminal(terminal) => terminal.title.get(),
+        Open::Diff(diff) => diff.file_name(),
     });
     let hint = Memo::new(move |_| match &hinted {
         Open::File(file) => hint(app, file),
@@ -592,11 +615,13 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
             format!("{}, not running", place(app, terminal))
         }
         Open::Terminal(terminal) => place(app, terminal),
+        Open::Diff(diff) => diff::hint(app, diff),
     });
     let is_unsaved = Memo::new(move |_| matches!(&marked, Open::File(file) if file.unsaved.get()));
     let path = move || match &told {
         Open::File(file) => disk::shown(&file.path.get()),
         Open::Terminal(terminal) => format!("{}\n{}", terminal.title.get(), disk::shown(&terminal.folder.get())),
+        Open::Diff(diff) => format!("Changes in\n{}", diff::path(diff)),
     };
     let sign = sign(app, &open);
     let front = front_of(app, key);
@@ -849,7 +874,7 @@ fn question(app: App) -> impl IntoView {
                 (what, details, vec![cancel("Cancel"), open])
             }
             Question::Ask(Ask { what, details, choices, .. }) => {
-                let choice = |(label, weight, action): (&'static str, Weight, Rc<dyn Fn()>)| {
+                let choice = |(label, weight, action): Choice| {
                     button(app, label, weight, move || {
                         app.cancel_question();
                         action();
@@ -873,10 +898,13 @@ fn question(app: App) -> impl IntoView {
         Timer::next_frame(move || first.request_focus());
         let panel = Stack::vertical()
             .children((
-                Label::new(what).style(|s| s.apply(semibold()).apply(theme::wrapped()).font_size(15.0)),
+                Label::new(what)
+                    .style(|s| s.apply(semibold()).apply(theme::wrapped()).font_size(15.0).line_height(1.25)),
                 Label::new(details)
                     .style(move |s| s.apply(theme::wrapped()).line_height(1.4).color(app.colors().muted)),
-                Stack::horizontal().children(buttons).style(|s| s.gap(8.0).justify_end()),
+                Stack::horizontal()
+                    .children(buttons)
+                    .style(|s| s.width_full().gap(8.0).justify_end().flex_wrap(floem::taffy::FlexWrap::Wrap)),
             ))
             .accessible_role(Role::Dialog)
             .style(move |s| {

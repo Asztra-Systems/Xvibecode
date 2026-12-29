@@ -15,8 +15,8 @@ use floem::views::{DragResizeWindowArea, DragWindowArea};
 use floem::window::ResizeDirection;
 
 use crate::app::{App, Tab};
-use crate::disk;
 use crate::theme::{self, ACCENTS, Accent, icon, icon_button, icons, quiet_button, row_button, semibold, shortened};
+use crate::{diff, disk, source};
 
 pub fn title_bar(app: App) -> impl IntoView {
     let is_dark = move || app.theme.get() == floem::window::Theme::Dark;
@@ -203,12 +203,14 @@ pub fn status(app: App) -> impl IntoView {
         Some(Tab::File(file)) if file.trouble.with(Option::is_some) => "Not saved".into(),
         Some(Tab::File(file)) if file.unsaved.get() => "Unsaved".into(),
         Some(Tab::File(_)) => "Saved".into(),
+        Some(Tab::Diff(diff)) => diff::path(&diff),
     };
     let format = move || app.current_tab().and_then(Tab::file).map(|file| file.format()).unwrap_or_default();
     Stack::horizontal()
         .children((
             Label::new(state).style(move |s| s.apply(shortened()).color(app.colors().subtle)),
             Empty::new().style(|s| s.flex_grow(1.0)),
+            source::status(app),
             Label::new(format),
             Label::new(concat!("Xvibecode ", env!("CARGO_PKG_VERSION"))),
         ))
@@ -245,6 +247,10 @@ impl Menu {
 
     pub fn new(at: Point) -> Self {
         Self { at, width: 248.0, lines: Vec::new() }
+    }
+
+    pub fn wide(self, width: f64) -> Self {
+        Self { width, ..self }
     }
 
     /// The accents to choose from, with their colors. `at` is the right corner.
@@ -323,7 +329,9 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
             .children(accent.map(|accent| theme::swatch(app, move || accent)).into_iter().collect::<Vec<_>>())
             .children((
                 Label::new(label).style(|s| s.apply(shortened())),
-                Label::new(note).style(move |s| s.apply(shortened()).font_size(12.0).color(app.colors().subtle)),
+                // This gives way first.
+                Label::new(note)
+                    .style(move |s| s.apply(shortened()).flex_shrink(50.0).font_size(12.0).color(app.colors().subtle)),
             ))
             .children(is_chosen.then_some(check).into_iter().collect::<Vec<_>>())
             .semantics(move |node| {

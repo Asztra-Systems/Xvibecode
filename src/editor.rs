@@ -18,6 +18,7 @@ use floem::views::editor::core::xi_rope::Rope;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::text::{Document, SimpleStyling, WrapMethod};
 use floem::views::editor::text_document::TextDocument;
+use floem::views::text_editor::EditorCustomStyle;
 
 use crate::app::{App, Id, Place, background, next_id};
 use crate::disk::{self, Contents, Trouble};
@@ -119,6 +120,13 @@ impl OpenFile {
 
     pub fn text(&self) -> Rope {
         self.document().text()
+    }
+
+    /// All of it as it would be written.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = if self.disk.borrow().bom { disk::BOM.to_vec() } else { Vec::new() };
+        bytes.extend_from_slice(String::from(&self.text()).as_bytes());
+        bytes
     }
 
     pub fn editor(&self) -> Option<Editor> {
@@ -456,6 +464,36 @@ fn caret_of(editor: &Editor) -> usize {
     editor.cursor.with_untracked(|cursor| cursor.offset())
 }
 
+/// The keys of an editor are known by small letters. Shift and Caps Lock make them large.
+pub fn in_small_letters(pressed: &KeypressKey) -> KeypressKey {
+    let mut pressed = pressed.clone();
+    if let Key::Character(letter) = &mut pressed.key
+        && pressed.modifiers.ctrl()
+    {
+        *letter = letter.to_lowercase();
+    }
+    pressed
+}
+
+/// How high a line of code is.
+pub const LINE: f64 = 20.0;
+
+/// How code is written.
+pub fn code() -> SimpleStyling {
+    let mut styling = SimpleStyling::builder();
+    styling.font_family(FamilyOwned::parse_list(theme::CODE).collect()).font_size(13).line_height(LINE as f32 / 13.0);
+    styling.build()
+}
+
+pub fn colored(app: App, style: EditorCustomStyle) -> EditorCustomStyle {
+    let c = app.colors();
+    style
+        .current_line_color(c.current_line)
+        .cursor_color(c.text)
+        .selection_color(c.selection)
+        .preedit_underline_color(c.text)
+}
+
 pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     let (keys, typed) = (KeypressMap::default(), file.clone());
     let editor = TextEditor::with_key_handler("", move |editor, pressed: &KeypressKey| {
@@ -465,28 +503,16 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
         if caret_of(&now) != caret || at.elapsed() > PAUSE {
             end_undo_step(&now, &typed.document());
         }
-        // The map has small letters. Shift and Caps Lock make them large.
-        let mut pressed = pressed.clone();
-        if let Key::Character(letter) = &mut pressed.key
-            && pressed.modifiers.ctrl()
-        {
-            *letter = letter.to_lowercase();
-        }
-        keys.handle_keypress(editor, &pressed)
+        keys.handle_keypress(editor, &in_small_letters(pressed))
     });
-    let mut styling = SimpleStyling::builder();
-    styling.font_family(FamilyOwned::parse_list(theme::CODE).collect()).font_size(13).line_height(20.0 / 13.0);
-    let editor = editor.use_doc(file.document()).styling(styling.build()).editor_style(move |s| {
+    let editor = editor.use_doc(file.document()).styling(code()).editor_style(move |s| {
         let c = app.colors();
-        s.gutter_accent_color(c.text)
+        colored(app, s)
+            .gutter_accent_color(c.text)
             .gutter_dim_color(c.subtle)
             .gutter_left_padding(12.0)
             .gutter_right_padding(16.0)
             .gutter_current_color(c.current_line)
-            .current_line_color(c.current_line)
-            .cursor_color(c.text)
-            .selection_color(c.selection)
-            .preedit_underline_color(c.text)
             .wrap_method(WrapMethod::None)
             .scroll_beyond_last_line(true)
             .smart_tab(true)

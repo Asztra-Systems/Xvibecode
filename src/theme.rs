@@ -14,6 +14,7 @@ use floem::window::Theme;
 
 use crate::app::App;
 use crate::file_icons;
+use crate::git::What;
 
 pub const TITLE_BAR: f64 = 46.0;
 /// The header of the explorer and the row of tabs.
@@ -23,7 +24,7 @@ pub const FOOTER: f64 = 26.0;
 pub const GAP: f64 = 8.0;
 
 /// What the packaged font lacks comes from the system's own.
-pub const INTERFACE: &str = "IBM Plex Sans, Segoe UI, Segoe UI Symbol, sans-serif";
+pub const INTERFACE: &str = "eXposition Sans, Segoe UI, Segoe UI Symbol, sans-serif";
 pub const CODE: &str = "Cascadia Code, Cascadia Mono, Consolas, monospace";
 /// Without ligatures, as each character has a place of its own. The signs that
 /// programs like to draw with are only in the font for symbols.
@@ -102,6 +103,21 @@ impl Colors {
             DIM..=DIM_END => self.ansi[index - DIM].with_alpha(FAINT),
             TEXT.. => self.text,
         }
+    }
+
+    /// The letter of a changed file.
+    pub fn change(&self, what: What) -> Color {
+        match what {
+            What::Modified => self.warning,
+            What::Added | What::Untracked => self.good,
+            What::Deleted | What::Conflict => self.ansi[1],
+            What::Renamed => self.ansi[6],
+        }
+    }
+
+    /// Behind a line that was added or removed.
+    pub fn changed_line(&self, is_added: bool) -> Color {
+        if is_added { self.good.with_alpha(0.13) } else { self.ansi[1].with_alpha(0.16) }
     }
 
     /// The same behind text. White is white there, also in the light theme, which
@@ -335,9 +351,9 @@ pub static ACCENTS: [Accent; 6] = [
 pub fn register_fonts() {
     let mut fonts = FONT_CONTEXT.lock();
     for font in [
-        include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf").as_slice(),
-        include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf").as_slice(),
-        include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf").as_slice(),
+        include_bytes!("../assets/fonts/eXpositionSans-Regular.ttf").as_slice(),
+        include_bytes!("../assets/fonts/eXpositionSans-Medium.ttf").as_slice(),
+        include_bytes!("../assets/fonts/eXpositionSans-Semibold.ttf").as_slice(),
     ] {
         fonts.collection.register_fonts(font.to_vec().into(), None);
     }
@@ -435,6 +451,7 @@ pub mod icons {
         FOLDER "folder"
         FOLDER_ADD "folder-plus"
         FOLDER_OPEN "folder-open"
+        BRANCH "git-branch"
         LINK "link"
         MAXIMIZE "square"
         MINIMIZE "minus"
@@ -442,6 +459,7 @@ pub mod icons {
         MORE "ellipsis"
         PANEL "panel-bottom"
         PLUS "plus"
+        REFRESH "refresh-cw"
         REOPEN "history"
         RESTORE "copy"
         RIGHT "chevron-right"
@@ -543,27 +561,31 @@ pub enum Weight {
     Quiet,
 }
 
-pub fn button(app: App, label: &'static str, weight: Weight, action: impl Fn() + 'static) -> Button {
-    Button::new().children(label).on_click(move |_| action()).style(move |s| {
-        let c = app.colors();
-        let s = s
-            .apply(pressable(c))
-            .height(28.0)
-            .padding_horiz(10.0)
-            .justify_center()
-            .border_radius(7.0)
-            .font_size(12.5)
-            .font_weight(FontWeight::MEDIUM);
-        match weight {
-            Weight::Primary => s
-                .background(c.primary)
-                .color(c.on_primary)
-                .hover(|s| s.background(c.primary_hover))
-                .active(|s| s.background(c.primary_hover)),
-            Weight::Plain => s.background(c.raised).border(1.0).border_color(c.strong_border.with_alpha(0.55)),
-            Weight::Quiet => s,
-        }
-    })
+pub fn button(app: App, label: impl Into<String>, weight: Weight, action: impl Fn() + 'static) -> Button {
+    Button::new()
+        .children(Label::new(label.into()).style(|s| s.apply(shortened())))
+        .on_click(move |_| action())
+        .style(move |s| s.apply(weighty(app.colors(), weight)).max_width_full())
+}
+
+/// How a button with words looks, for one whose words or weight change.
+pub fn weighty(c: &Colors, weight: Weight) -> Style {
+    let s = pressable(c)
+        .height(28.0)
+        .padding_horiz(10.0)
+        .justify_center()
+        .border_radius(7.0)
+        .font_size(12.5)
+        .font_weight(FontWeight::MEDIUM);
+    match weight {
+        Weight::Primary => s
+            .background(c.primary)
+            .color(c.on_primary)
+            .hover(|s| s.background(c.primary_hover))
+            .active(|s| s.background(c.primary_hover)),
+        Weight::Plain => s.background(c.raised).border(1.0).border_color(c.strong_border.with_alpha(0.55)),
+        Weight::Quiet => s,
+    }
 }
 
 /// A row that does something, over the whole width of what it is in.
@@ -581,6 +603,11 @@ mod tests {
     #[test]
     fn everything_can_be_read_in_every_accent() {
         let light = |color: Color| color.discard_alpha().relative_luminance() + 0.05;
+        let over = |color: Color, ground: Color| {
+            let (part, color, ground) = (color.components[3], color.components, ground.components);
+            let mix = |at: usize| color[at] * part + ground[at] * (1.0 - part);
+            Color::new([mix(0), mix(1), mix(2), 1.0])
+        };
         let contrast = |one: Color, other: Color| light(one).max(light(other)) / light(one).min(light(other));
         for (accent, theme) in ACCENTS.iter().flat_map(|accent| [(accent, Theme::Dark), (accent, Theme::Light)]) {
             let c = accent.colors(theme);
@@ -596,6 +623,12 @@ mod tests {
                 ("accent", c.accent, c.editor, 3.0),
                 ("tooltip", c.on_tooltip, c.tooltip, 4.5),
                 ("trusted", c.good, c.explorer, 4.5),
+                ("modified", c.change(What::Modified), c.explorer, 4.5),
+                ("deleted", c.change(What::Deleted), c.explorer, 4.5),
+                ("renamed", c.change(What::Renamed), c.explorer, 4.5),
+                ("added line", c.text, over(c.changed_line(true), c.editor), 7.0),
+                ("removed line", c.text, over(c.changed_line(false), c.editor), 7.0),
+                ("number of a line", c.subtle, over(c.changed_line(false), c.editor), 3.5),
                 ("warning", c.warning, c.warning_back, 4.5),
             ];
             for (what, color, ground, least) in pairs.chain(others) {

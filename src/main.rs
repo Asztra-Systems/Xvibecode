@@ -5,6 +5,7 @@
 mod app;
 mod arrange;
 mod clip;
+mod diff;
 mod disk;
 mod drag;
 mod editor;
@@ -13,12 +14,15 @@ mod file_icons;
 mod files;
 mod find;
 mod frame;
+mod git;
 mod keys;
 mod layout;
 mod prefs;
 mod quick;
+mod repos;
 mod screen;
 mod search;
+mod source;
 mod terminal;
 #[cfg(test)]
 mod tests;

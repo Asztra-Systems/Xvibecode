@@ -18,6 +18,7 @@ use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowH
 use rfd::FileDialog;
 
 use crate::arrange::Job;
+use crate::diff::Diff;
 use crate::disk::{self, Trouble};
 use crate::drag::{Drag, Visitors};
 use crate::editor::OpenFile;
@@ -26,7 +27,9 @@ use crate::frame::Menu;
 use crate::layout::{Group, Key, Layout, Places, Side, Target};
 use crate::prefs::{Prefs, Workspace};
 use crate::quick::Quick;
+use crate::repos::Repos;
 use crate::search::Search;
+use crate::source::Source;
 use crate::terminal::{Shell, State, Terminal, shells};
 use crate::theme::{self, Accent, Colors, Weight};
 use crate::watch::Watch;
@@ -79,6 +82,7 @@ pub struct Root {
 pub enum Tab {
     File(Rc<OpenFile>),
     Terminal(Rc<Terminal>),
+    Diff(Rc<Diff>),
 }
 
 impl Tab {
@@ -86,6 +90,7 @@ impl Tab {
         match self {
             Self::File(file) => file.id,
             Self::Terminal(terminal) => terminal.id,
+            Self::Diff(diff) => diff.id,
         }
     }
 
@@ -93,11 +98,16 @@ impl Tab {
         match self {
             Self::File(file) => file.root.get_untracked(),
             Self::Terminal(terminal) => terminal.root,
+            Self::Diff(diff) => diff.repo.root.id,
         }
     }
 
     pub fn file(self) -> Option<Rc<OpenFile>> {
         if let Self::File(file) = self { Some(file) } else { None }
+    }
+
+    pub fn diff(self) -> Option<Rc<Diff>> {
+        if let Self::Diff(diff) = self { Some(diff) } else { None }
     }
 
     pub fn terminal(self) -> Option<Rc<Terminal>> {
@@ -108,6 +118,7 @@ impl Tab {
         match self {
             Self::File(file) => file.focus(),
             Self::Terminal(terminal) => terminal.focus(),
+            Self::Diff(diff) => diff.focus(),
         }
     }
 }
@@ -156,7 +167,7 @@ pub enum Question {
 }
 
 /// A button of a question, and what it does.
-pub type Choice = (&'static str, Weight, Rc<dyn Fn()>);
+pub type Choice = (String, Weight, Rc<dyn Fn()>);
 
 /// A question about files. Each answer does something, and to cancel does nothing.
 #[derive(Clone)]
@@ -221,6 +232,8 @@ pub struct App {
     pub watch: RwSignal<Option<Rc<Watch>>>,
     pub quick: Quick,
     pub search: Search,
+    pub repos: Repos,
+    pub source: Source,
     /// A root whose trust is asked about again.
     pub asking: RwSignal<Option<Id>>,
     pub question: RwSignal<Option<Question>>,
@@ -272,6 +285,8 @@ impl App {
             watch: RwSignal::new(None),
             quick: Quick::new(),
             search: Search::new(),
+            repos: Repos::new(),
+            source: Source::new(),
             asking: RwSignal::new(None),
             question: RwSignal::new(None),
             menu: RwSignal::new(None),
@@ -280,6 +295,7 @@ impl App {
             keyboard: RwSignal::new(None),
         };
         app.follow_workspace();
+        app.follow_trust();
         app
     }
 
@@ -433,6 +449,9 @@ impl App {
     }
 
     pub fn decide_trust(self, root: &Root, trusted: bool) {
+        if !trusted && self.is_git_at_work(Some(root.id)) {
+            return;
+        }
         self.asking.set(None);
         let kept = self.prefs.with_untracked(|prefs| prefs.set_trust(&root.path, trusted));
         // A trust that cannot be written down is not given.
@@ -452,6 +471,7 @@ impl App {
     pub fn look_again(self) {
         self.tree.check_cut();
         self.watch_again();
+        self.refresh_all();
         for root in self.roots.get_untracked() {
             self.tree.refresh(&root);
         }
@@ -618,7 +638,7 @@ impl App {
     }
 
     /// Without `in_front`, what is shown there now stays.
-    fn add_tab(self, tab: Tab, target: Target, in_front: bool) {
+    pub fn add_tab(self, tab: Tab, target: Target, in_front: bool) {
         let id = tab.id();
         self.tabs.update(|tabs| tabs.push(tab));
         self.layout.update(|layout| {
@@ -635,10 +655,12 @@ impl App {
     }
 
     /// Bring it to the front of its group.
-    fn bring_to_front(self, id: Id) {
+    pub fn bring_to_front(self, id: Id) {
         self.layout.update(|layout| layout.show(id));
-        if let Some(file) = self.tab(id).and_then(Tab::file) {
-            file.look_at_disk();
+        match self.tab(id) {
+            Some(Tab::File(file)) => file.look_at_disk(),
+            Some(Tab::Diff(diff)) => self.look_at_diff(&diff),
+            _ => {}
         }
     }
 
@@ -684,7 +706,7 @@ impl App {
     }
 
     /// Where a file is shown: with the file that was used last, or with others.
-    fn place_for_file(self) -> Target {
+    pub fn place_for_file(self) -> Target {
         let is_file = |id: &Id| matches!(self.tab(*id), Some(Tab::File(_)));
         let active = self.active.get_untracked();
         self.layout.with_untracked(|layout| {
@@ -860,8 +882,10 @@ impl App {
     pub fn go_to_bottom(self) {
         let (is_shown, is_there) =
             self.layout.with_untracked(|layout| (layout.shows_bottom(), layout.is_at_bottom(layout.in_use().key)));
-        // The explorer can have the keyboard as well.
-        let is_there = is_there && self.keyboard.get_untracked() != self.tree.view.get_untracked();
+        // What is beside the work area can have the keyboard as well.
+        let keyboard = self.keyboard.get_untracked();
+        let is_beside = keyboard == self.tree.view.get_untracked() || self.source.is_at(keyboard);
+        let is_there = is_there && !is_beside;
         if is_shown && !is_there { self.show_bottom() } else { self.toggle_bottom() }
     }
 
@@ -956,6 +980,7 @@ impl App {
                     match tab {
                         Tab::File(file) => file.path.track(),
                         Tab::Terminal(terminal) => terminal.folder.track(),
+                        Tab::Diff(_) => {}
                     }
                 }
             });
@@ -982,6 +1007,8 @@ impl App {
             let (kind, path) = match self.tab(id)? {
                 Tab::File(file) => ("file", file.path.get_untracked()),
                 Tab::Terminal(terminal) => ("terminal", terminal.folder.get_untracked()),
+                // It is about changes that may be gone by then.
+                Tab::Diff(_) => return None,
             };
             Some(format!("{kind} {}", path.to_str().filter(|path| !path.contains(['\n', '\r']))?))
         };
@@ -1070,6 +1097,14 @@ impl App {
             self.notice.set(Some(why.into()));
             return false;
         }
+        let of_git = match closing {
+            Closing::Window => Some(None),
+            Closing::Root(id) => Some(Some(id)),
+            _ => None,
+        };
+        if of_git.is_some_and(|root| self.is_git_at_work(root)) {
+            return false;
+        }
         let is_meant = |tab: &Tab| match closing {
             Closing::Tab(id) => tab.id() == id,
             Closing::Root(id) => tab.root() == id,
@@ -1090,6 +1125,16 @@ impl App {
         }
         self.question.set(Some(Question::Close { closing, files, terminals }));
         false
+    }
+
+    /// Whether Git still does something there, which is not to be cut off. The user is told.
+    fn is_git_at_work(self, root: Option<Id>) -> bool {
+        let Some(repo) = self.busy_repo(root) else { return false };
+        let what = repo.work.get_untracked().map(|work| work.what.clone()).unwrap_or_default();
+        let name = repo.name();
+        self.notice
+            .set(Some(format!("Git is still at work in {name}: {what}. Wait for it, or stop it in Source Control.")));
+        true
     }
 
     pub fn cancel_question(self) {
@@ -1179,6 +1224,7 @@ impl App {
                 match tab {
                     Tab::File(file) => file.close(),
                     Tab::Terminal(terminal) => terminal.close(),
+                    Tab::Diff(diff) => diff.close(),
                 }
             }
         });

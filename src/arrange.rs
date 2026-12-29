@@ -102,6 +102,7 @@ impl App {
     pub fn begin_new(self, root: &Rc<Root>, folder: PathBuf, kind: Kind) {
         self.sidebar.set(true);
         self.search.close(self);
+        self.source.close(self);
         if !self.tree.is_open(&folder) {
             self.tree.read(root, vec![folder.clone()]);
         }
@@ -287,7 +288,7 @@ impl App {
                 self.root_name(&from), self.place_name(&plan.folder), names(&all)
             ),
             is_careful: true,
-            choices: vec![(label, Weight::Primary, Rc::new(move || self.ask_about_names(plan.clone(), then.clone())))],
+            choices: vec![(label.into(), Weight::Primary, Rc::new(move || self.ask_about_names(plan.clone(), then.clone())))],
         });
     }
 
@@ -302,13 +303,13 @@ impl App {
         let mut choices: Vec<Choice> = Vec::new();
         if !others.steps.is_empty() {
             let skip = move || self.carry_out(others.clone(), Rc::new(|| ()));
-            choices.push((if is_one { "Skip It" } else { "Skip Them" }, Weight::Plain, Rc::new(skip)));
+            choices.push((if is_one { "Skip It" } else { "Skip Them" }.into(), Weight::Plain, Rc::new(skip)));
         }
         let keep = move || {
             let (plan, then) = (both.clone(), also.clone());
             background(self.scope, move || plan.keep_both(), move |plan| self.carry_out(plan, then));
         };
-        choices.push(("Keep Both", Weight::Primary, Rc::new(keep)));
+        choices.push(("Keep Both".into(), Weight::Primary, Rc::new(keep)));
         let (names_are, it) = if is_one { ("This name is", "It") } else { ("These names are", "They") };
         self.ask(Ask {
             what: format!("{names_are} taken in {}", disk::name(&plan.folder)),
@@ -374,7 +375,11 @@ impl App {
                 _ => format!("{}{with}{kept}", names(&paths)),
             },
             is_careful: false,
-            choices: vec![("Move to Recycle Bin", Weight::Primary, Rc::new(move || self.recycle(paths.clone())))],
+            choices: vec![(
+                "Move to Recycle Bin".into(),
+                Weight::Primary,
+                Rc::new(move || self.recycle(paths.clone())),
+            )],
         });
     }
 
@@ -439,26 +444,7 @@ impl App {
                 then(&done);
             });
         };
-        // Each of them may still be saving.
-        let left = Rc::new(Cell::new(held.len()));
-        let begin = Rc::new(RefCell::new(Some(Box::new(begin) as Box<dyn FnOnce()>)));
-        let go = move || {
-            if let Some(begin) = begin.take() {
-                begin();
-            }
-        };
-        if held.is_empty() {
-            return go();
-        }
-        for file in held {
-            let (left, go) = (left.clone(), go.clone());
-            file.hold(move || {
-                left.set(left.get() - 1);
-                if left.get() == 0 {
-                    go();
-                }
-            });
-        }
+        hold_all(&held, begin);
     }
 
     /// Everything that is open and has been moved gets its new place, and what is gone is
@@ -539,6 +525,30 @@ impl App {
     /// Whether the window has to stay, as files are still on their way.
     pub fn is_busy_with_files(self) -> bool {
         self.jobs.with_untracked(|jobs| !jobs.is_empty())
+    }
+}
+
+/// Keep these from being saved and read, and call `begin` once no save of them is running
+/// any more. Each of them needs a release after that.
+pub fn hold_all(files: &[Rc<OpenFile>], begin: impl FnOnce() + 'static) {
+    let left = Rc::new(Cell::new(files.len()));
+    let begin = Rc::new(RefCell::new(Some(Box::new(begin) as Box<dyn FnOnce()>)));
+    let go = move || {
+        if let Some(begin) = begin.take() {
+            begin();
+        }
+    };
+    if files.is_empty() {
+        return go();
+    }
+    for file in files {
+        let (left, go) = (left.clone(), go.clone());
+        file.hold(move || {
+            left.set(left.get() - 1);
+            if left.get() == 0 {
+                go();
+            }
+        });
     }
 }
 

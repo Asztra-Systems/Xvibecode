@@ -41,15 +41,19 @@ base64 = "0.22"
 [target.'cfg(windows)'.dependencies]
 # Replaces a file and keeps its permissions, moves and copies one without ever
 # replacing another, leaves the current folder out of the search for a library, lets
-# Ctrl+C work in every shell, and shows a file in File Explorer. The standard
-# library can do none of it.
+# Ctrl+C work in every shell, shows a file in File Explorer and an address in the
+# browser, and ends Git together with what it started. The standard library can do
+# none of it.
 windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Console",
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # Files on the clipboard, as File Explorer puts them there. Floem has it already.
 clipboard-win = { version = "5", features = ["std"] }

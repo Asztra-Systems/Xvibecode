@@ -9,7 +9,7 @@
 //! thread, and shown only where it differs.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use floem::prelude::*;
 use floem::reactive::{ExtSendTrigger, register_ext_trigger};
+use ignore::gitignore::Gitignore;
 use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -43,6 +44,8 @@ struct Interest {
     known: HashSet<PathBuf>,
     /// The names of those, to find something again that was moved elsewhere.
     names: HashSet<OsString>,
+    /// Each repository and what it ignores.
+    repositories: Vec<(PathBuf, Arc<Gitignore>)>,
 }
 
 #[derive(Default)]
@@ -59,13 +62,23 @@ struct Batch {
     half: Option<PathBuf>,
     /// Roots that are not watched any more.
     lost: HashSet<PathBuf>,
+    /// Something that Git would tell of happened in these repositories, and whether it was in
+    /// their settings.
+    repositories: HashMap<PathBuf, bool>,
+    /// A repository came or went right in these roots.
+    discover: HashSet<PathBuf>,
     /// There was more than could be told.
     is_incomplete: bool,
 }
 
 impl Batch {
     fn is_empty(&self) -> bool {
-        self.folders.is_empty() && self.files.is_empty() && self.renamed.is_empty() && !self.is_incomplete
+        self.folders.is_empty()
+            && self.files.is_empty()
+            && self.renamed.is_empty()
+            && self.repositories.is_empty()
+            && self.discover.is_empty()
+            && !self.is_incomplete
     }
 
     /// Where a path may be now, the likeliest last.
@@ -119,6 +132,7 @@ fn sort_in(interest: &Interest, batch: &mut Batch, kind: EventKind, path: &Path)
     if interest.files.contains(path) {
         batch.files.insert(path.to_owned());
     }
+    sort_in_for_git(interest, batch, path, has_gone || has_come);
     if !has_gone && !has_come {
         return;
     }
@@ -152,6 +166,48 @@ fn sort_in(interest: &Interest, batch: &mut Batch, kind: EventKind, path: &Path)
         }
         _ => {}
     }
+}
+
+/// What Git keeps for itself changes all the time, also by what it is asked from here. Only
+/// some of it means that there is something new to tell.
+fn sort_in_for_git(interest: &Interest, batch: &mut Batch, path: &Path, is_other: bool) {
+    const TELLING: [&str; 11] = [
+        "HEAD",
+        "index",
+        "refs",
+        "packed-refs",
+        "config",
+        "info",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+    ];
+    if is_other && path.file_name().is_some_and(|name| name == ".git") {
+        let around = path.ancestors().skip(1).take(2).find(|folder| interest.roots.contains(*folder));
+        batch.discover.extend(around.map(Path::to_owned));
+    }
+    let around = interest.repositories.iter().filter(|(folder, _)| path.starts_with(folder));
+    let Some((folder, ignored)) = around.max_by_key(|(folder, _)| folder.components().count()) else { return };
+    let mut inside = path.strip_prefix(folder).unwrap_or(path).iter();
+    let mut is_settings = false;
+    if inside.any(|part| part == ".git") {
+        let Some(first) = inside.next().and_then(|part| part.to_str()) else { return };
+        if !TELLING.contains(&first) || path.extension().is_some_and(|extension| extension == "lock") {
+            return;
+        }
+        is_settings = first == "config";
+    } else if path == folder {
+        return;
+    } else {
+        let is_ignored = ignored.matched_path_or_any_parents(path, false).is_ignore();
+        // A folder is written as well when something in it comes or goes, which is told of too.
+        if is_ignored || !is_other && path.is_dir() {
+            return;
+        }
+    }
+    *batch.repositories.entry(folder.clone()).or_default() |= is_settings;
 }
 
 pub struct Watch {
@@ -210,7 +266,8 @@ impl App {
         }
         known.extend(roots.iter().cloned());
         let names = known.iter().filter_map(|path| path.file_name()).map(ToOwned::to_owned).collect();
-        *watch.shared.interest.lock().unwrap() = Interest { roots, folders, files, known, names };
+        let repositories = self.repos.all().iter().map(|repo| (repo.folder.clone(), repo.ignored.get())).collect();
+        *watch.shared.interest.lock().unwrap() = Interest { roots, folders, files, known, names, repositories };
     }
 
     /// Work that begins to watch a root, to be done before it is read. So nothing is missed
@@ -267,6 +324,7 @@ impl App {
         let mut lost = watch.lost.take();
         lost.extend(batch.lost.iter().cloned());
         watch.lost.set(lost);
+        self.repositories_changed(&batch.repositories, batch.is_incomplete, &batch.discover);
 
         let open = self.tree.open_now_untracked();
         let folders: Vec<_> =
@@ -345,6 +403,7 @@ mod tests {
             files: paths(&["/app/src/deep/a.rs"]),
             known: paths(&["/app", "/app/src", "/app/src/deep", "/app/src/deep/a.rs"]),
             names: ["app", "src", "deep", "a.rs"].map(OsString::from).into(),
+            repositories: Vec::new(),
         }
     }
 

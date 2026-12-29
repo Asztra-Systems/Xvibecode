@@ -17,7 +17,7 @@ impl Test {
     }
 
     #[track_caller]
-    fn wait_until(&mut self, is_so: impl Fn(&Self) -> bool) {
+    pub fn wait_until(&mut self, is_so: impl Fn(&Self) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
         while !is_so(self) {
             assert!(Instant::now() < end, "waited in vain");
@@ -27,7 +27,7 @@ impl Test {
     }
 
     /// Long enough for everything so far to arrive.
-    fn quiet(&mut self) {
+    pub fn quiet(&mut self) {
         let end = Instant::now() + Duration::from_millis(900);
         while Instant::now() < end {
             std::thread::sleep(Duration::from_millis(10));

@@ -1,12 +1,12 @@
 # Functionality
 
-The first part describes what works today. What is [planned](#planned) comes after it. See [capabilities and limitations](capabilities.md) for how each part was checked.
+This describes what works today. See [capabilities and limitations](capabilities.md) for how each part was checked.
 
 ## The window
 
 The explorer is on the left and the work area on the right. There, files and terminals have tabs, and you can [arrange them](#arrange-the-window) as you like. At first, files are above and terminals at the bottom. The title bar has the mark of Xvibecode and the open folders at its left. Click the folders for a menu that goes to one in the explorer or adds another one. The buttons at its right hide the explorer, show or hide the bottom, choose the [accent and switch between light and dark](#theme). Drag the title bar anywhere else to move the window, also by the mark, and double-click it to maximize or restore.
 
-The line below everything says whether the file you are in is **Saved**, **Unsaved** or **Not saved**, which means that saving it failed or has to wait for a decision. Its right side shows the encoding and line endings. For a terminal, the line shows the folder it was started in.
+The line below everything says whether the file you are in is **Saved**, **Unsaved** or **Not saved**, which means that saving it failed or has to wait for a decision. Its right side shows the encoding, the line endings, and the [branch](#use-git) of the repository you are in. For a terminal, the line shows the folder it was started in.
 
 ## Work in several folders
 
@@ -16,7 +16,7 @@ Opening a folder that is already open selects it. A folder inside an open one, o
 
 ### Trust
 
-A new folder is restricted. Choose **Trust Folder** or **Keep Restricted** below the explorer. Browsing, editing and saving work either way. A terminal starts only in a trusted folder. Opening a folder never runs anything in it.
+A new folder is restricted. Choose **Trust Folder** or **Keep Restricted** below the explorer. Browsing, editing and saving work either way. A terminal starts only in a trusted folder, and so does Git, even to look. Opening a folder never runs anything in it.
 
 Trusting one folder leaves the others alone. To change your mind, click **Trusted** or **Restricted** beside the folder's name, or right-click the heading. Decisions are kept for your user in `%LOCALAPPDATA%\Xvibecode`, by the exact path. Nothing inside a folder can make it trusted, and a decision that cannot be read or written down counts as restricted.
 
@@ -26,7 +26,7 @@ A folder is read when you open it, and never what is below it. Folders come firs
 
 Drag the grip beside the explorer to resize it. It follows [what other programs do](#when-another-program-changes-something) while you watch. **F5** reads everything that is open again.
 
-The buttons above it [search](#find-a-file-or-text) the folders, make a file, add a folder and open a menu for everything else. **Collapse All** in there closes the folders. **Reveal Active File** opens them down to the file you are in.
+The buttons above it [search](#find-a-file-or-text) the folders, open [Source Control](#use-git), make a file, add a folder and open a menu for everything else. **Collapse All** in there closes the folders. **Reveal Active File** opens them down to the file you are in.
 
 The icon of a file, here and on its tab, goes by its name alone: `Cargo.toml` has that of Rust and `config.toml` that of TOML. It does not say whether Xvibecode can open the file. A name that is not known has a plain one. Nothing is read or looked up for it.
 
@@ -81,6 +81,62 @@ Hold something over a closed folder and it opens. At the upper and lower edge, t
 The text is searched as you type it, without patterns, and the case of A to Z does not matter. Unsaved text of open files counts. Both leave out what `.gitignore` and `.ignore` files name, `.git`, and folders such as `node_modules` that tools make. Binary files and those over 16 MB are not searched. If there are more than 5,000 lines, or something could not be read, the line above the results says so.
 
 Nothing is prepared or kept for this. The files are read when you ask, and closing it ends that.
+
+## Use Git
+
+Xvibecode uses the Git that is installed, with your settings, your name and the way you already sign in. It has no accounts and keeps no passwords. A repository can run programs through its settings, so Git starts only in a trusted folder.
+
+**Ctrl+Shift+G**, the branch above the explorer or the one in the bottom line opens **Source Control** in the place of the tree. **Esc** brings the tree back.
+
+The box at the top says which repository you are looking at. Click it to choose another one. Each is listed with its branch and how much has changed, and where two have the same name, with as much of the path as tells them apart. Everything below the box, and every button, concerns this one repository and no other. It never changes by itself while it is there. A folder is either a repository itself or can have several right inside. One around the folder you opened is named, and not touched.
+
+In the explorer, a letter marks a changed file and a dot the folders it is in. **M** is modified, **A** added, **D** deleted, **R** renamed, **U** untracked and **!** in conflict.
+
+### Look at changes
+
+The list has what is **Staged**, the other **Changes**, what is **Untracked** and any **Conflicts**. The same file can be in two of them. Click one to see its changes in a tab, which can be arranged like any other. The next one of the same repository takes its place. **Show in a Tab of Its Own** in the menu of a row keeps it.
+
+A label says which two versions are compared, and a button leads to the others:
+
+| Label | Compares |
+| --- | --- |
+| **Staged** | The last commit with the index, which is what will be committed |
+| **Unstaged** | The index with the file on disk |
+| **Untracked** | Nothing with the file on disk |
+| **Unsaved** | The file on disk with the text in the editor |
+| **Conflict** | Your last commit with the file on disk, where both versions are |
+
+Removed and added lines have a color, a sign and the numbers they have in each version. **F7** and **Shift+F7** or the arrows go from change to change. The text can be selected and copied, but not changed. **Open File** goes to where you can. A line warns you when the editor has text that is not saved, because Git does not see it. A binary file and a difference of more than 4 MB are named and not shown.
+
+### Stage and commit
+
+Point at a row and click its plus or minus, or press **Space**, to stage or unstage it. Choose several with **Ctrl** and **Shift**, as in the explorer. The sign beside a heading does it for that group, and **Stage All** and **Unstage All** in the menu for the whole repository. What is staged is the file as it is on disk at that moment. Later edits are not part of it.
+
+Write the message, in as many lines as you like, and press **Ctrl+Enter** or the button. It says how many files go to which branch. Exactly what is staged is committed, and nothing is added to it. The rest of your changes, saved or not, stays as it is. The first commit of a new repository works in the same way.
+
+**If something else changes what is staged**, or the branch, while you have a message, the commit waits. Look at the list, and then choose **I Have Looked**. The message stays if a commit fails, and what Git or a hook said is shown above it.
+
+A file in conflict can be edited like any other. **Resolve** or **Space** stages it as it is then, after a question.
+
+### Fetch, pull and push
+
+These happen only when you press them. Point at one to see where it goes.
+
+- **Fetch** gets what is new and changes no file.
+- **Pull** goes forward only. If both sides have new commits, nothing happens and a line says so. Files with unsaved text in that repository are saved first, if you agree.
+- **Push** sends the branch to the one it follows. If there is none, or it has another name, you are asked where to, with the address. A new branch follows that one from then on.
+
+The arrows with a number count the commits that only one side has, as of the last fetch. What takes longer has **Stop** beside it. Until it ends, the folder and the window stay open.
+
+Nothing here ever pushes with force, resets, stashes, discards a change or rewrites a commit. For branches, merging, history and everything else, use a terminal. **Open Terminal Here** in the menu starts one in the right folder. If a remote wants to know who you are and Git cannot ask you here, sign in there once.
+
+### On GitHub
+
+For a remote on github.com, the menu has **Open Repository**, **Open Pull Requests** and **Compare** with the name of the branch. They open a page in your browser, where you are signed in or not. Nothing is sent from here. Other hosts have no such entries.
+
+### When it is looked at
+
+The list follows a save, a change by another program, and a commit or another branch in a terminal. **F5** and returning to the window look again too. Otherwise no Git runs, and none stays behind.
 
 ## Edit and save
 
@@ -175,6 +231,11 @@ Both choices are remembered apart. The keyboard, selection, scroll position and 
 | **Ctrl+B** | Show the explorer and go to it, or hide it and go to the file |
 | **Ctrl+P** | Go to a file by its name |
 | **Ctrl+Shift+F** | Search the text of all folders |
+| **Ctrl+Shift+G** | Source Control |
+| **Ctrl+Enter** | In the message, commit what is staged |
+| **Tab** | In the message, go to the list of changes |
+| **Space**, **Enter** | In that list, stage or unstage, show the changes |
+| **F7**, **Shift+F7** | In a tab with changes, go to the next and the one before |
 | Arrows, **Home**, **End**, **Page Up**, **Page Down**, **Enter** | Move in the explorer, open and close folders, open a file |
 | **F2**, **Del** | In the explorer, rename and delete |
 | **Ctrl+X**, **Ctrl+C**, **Ctrl+V** | In the explorer, cut, copy and paste files |
@@ -184,7 +245,7 @@ Both choices are remembered apart. The keyboard, selection, scroll position and 
 | **Up**, **Down**, **Enter**, **Esc** | Move in a menu, choose, close it |
 | **F5** | Read the open folders and the files you can see again |
 
-In a terminal, **Ctrl+Tab** and the keys for terminals, for the bottom, for moving a tab and for going to a group work as above. **Ctrl+J** is one of them, so a program that uses it for a new line does not get it. **Shift+Enter** does that. All others go to the program, **Ctrl+P** and **Ctrl+Shift+F** included, except these:
+In a terminal, **Ctrl+Tab** and the keys for terminals, for the bottom, for moving a tab, for going to a group and for Source Control work as above. **Ctrl+J** is one of them, so a program that uses it for a new line does not get it. **Shift+Enter** does that. All others go to the program, **Ctrl+P** and **Ctrl+Shift+F** included, except these:
 
 | Key | Action |
 | --- | --- |
@@ -192,13 +253,3 @@ In a terminal, **Ctrl+Tab** and the keys for terminals, for the bottom, for movi
 | **Ctrl+Shift+V** or **Shift+Insert** | Paste |
 | **Ctrl+Shift+W** | Close the terminal |
 | **Shift+Page Up**, **Shift+Page Down** | Scroll |
-
-# Planned
-
-None of this exists yet.
-
-## Review changes
-
-Select a repository to see its branch, changed files and diffs. Stage or unstage files, commit the index, fetch, pull with fast-forward only or push to the displayed remote. Each action applies to one repository.
-
-For a GitHub remote, open the repository, pull requests or branch comparison in the browser. Git uses the credentials you already configured. Editing and terminals work independently of GitHub.

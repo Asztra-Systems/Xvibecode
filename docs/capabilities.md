@@ -19,11 +19,32 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 | Dragging files within the explorer, to the work area and from File Explorer | Yes | Automated tests, the real window and real drags out of File Explorer |
 | Following what other programs change while you watch | Yes | Automated tests and the real window |
 | Going to a file by its name, and searching the text of all folders | Yes | Automated tests and the real window |
-| Git and GitHub | Planned | |
+| Changes, diffs, staging and commits for each of several repositories | Yes | Automated tests and the real window, with Git 2.53 |
+| Fetch, pull with fast-forward only, and push | Yes | Automated tests and the real window, with remotes that are folders on this computer |
+| Opening the repository, its pull requests and a comparison on GitHub | Yes | Automated tests of the addresses, and the menu in the real window. No page was opened |
 
 ## What was checked
 
 Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test.
+
+### Git
+
+Checked on December 28, 2026 with repositories made for it, a test identity, and bare repositories in a folder as their remotes. No real project, account or server was used. The bytes in the commits, the index and the files were compared.
+
+- Two repositories with a file of the same name and changes in both. A commit in one left the last commit, the index and every file of the other as they were.
+- A file was staged, changed again and committed. The commit had the staged bytes, and the later change was still there. The same with a third version in the editor that was not saved.
+- Additions, deletions and a renamed file, where both names were staged and taken back together. The first commit of a new repository, messages of several lines, and a commit without a branch.
+- Names with spaces, brackets, letters from other languages and a hyphen in front. `[x]` in a name staged that file alone, and a file named `--all` was only a file.
+- Fetch, pull and push, a new branch that asked where to go, a push that the remote rejected, and two sides with commits of their own. Nothing was merged, reset, stashed or forced. A list of every Git command that was started had none that does.
+- A terminal in the window staged, committed, renamed and changed the branch while Xvibecode was in front. A commit then waited until the new list had been looked at.
+- A locked repository, a hook that said no, a missing name, a remote that was gone, a conflict, a binary file and one that is too large.
+- In a restricted folder no Git process started, also not after a change, **F5** or opening Source Control. Trusting one folder started it in that one only.
+- A folder was removed while Git was at work in it with a filter that takes seconds. All of its processes were gone 0.02 seconds later, and the folder could be renamed.
+- A commit and a push went through while three terminals wrote without pause and two files had unsaved text, which stayed as it was.
+- A remote with a password in its address showed the address without it.
+- All twelve looks, long names and a window of 620 × 480.
+
+The scenarios below were repeated with this version, except for those with Claude Code.
 
 ### Files, search and changes from outside
 
@@ -42,7 +63,7 @@ Checked on December 28, 2026 with three small repositories, and with 25,000 file
 - A workspace was reopened after a folder had been renamed and another one deleted. What was gone was named, and nothing was made again.
 - Files dropped on an edge of a group opened beside it. A folder opened under the pointer, and the explorer scrolled at its edge.
 
-The scenarios below for docking, reopening, terminals, Git Bash, colors, files and the window were repeated with this version. Those with Claude Code were not. The automated tests repeat most of this without a window. They also cover junctions, a file that is too large for the Recycle Bin, another drive, a copy that is stopped, results of an older search that arrive late, and thousands of changes at once.
+The automated tests repeat most of this without a window. They also cover junctions, a file that is too large for the Recycle Bin, another drive, a copy that is stopped, results of an older search that arrive late, and thousands of changes at once.
 
 ### Arranging the window
 
@@ -132,6 +153,27 @@ A search over files that were made a moment before takes longer the first time, 
 
 Scrolling 400 steps through 5,000 files of 46 types, the window answered within 2 ms at worst, about as before each type had its icon. The program file has 30.7 MB. File operations, search and following changes added 3.9 MB of that.
 
+### Git
+
+On the same day the version with Git was started in turns with the one before, 16 times each, with two trusted repositories. The first key was answered after 707 ms with it and 716 ms without (median), and after 730 and 745 ms at worst. The first Git process starts once the window is there. The program file has 32.6 MB, 1.9 MB more. At rest the working set was 320 to 331 MB.
+
+| Measured | Result |
+| --- | --- |
+| Git processes at the start | Two for each trusted repository, at most four at once, none for a restricted one |
+| The state of two repositories known, after the start of the process | 621 ms |
+| The same for twelve repositories, after the first Git process started | 450 ms |
+| Git processes in a minute without changes | None |
+| A save or a change by another program to its letter in the explorer | 145 ms, 153 ms at worst. In a repository of 25,000 files 175 and 188 ms |
+| A click to the changes of another file | 6 ms, 7 ms at worst |
+| A difference of 40,000 lines | 8 ms, once Git has it |
+| 5,000 files made and deleted in 1.5 s | 10 Git processes. The window answered within 12 ms at worst |
+| 5,000 new files that are ignored | No Git process |
+| 20,000 files of a repository changed in 5.8 s | 4 Git processes. The window answered within 2 ms at worst |
+| Staging those 20,000 files | 10 s, nearly all of it Git. The window answered within 21 ms at worst |
+| Working set with the 20,000 changes, and after the folder was removed | 363 and 346 MB |
+
+### Groups and terminals
+
 With several groups, in a window of 1720 × 960:
 
 | Open | Working set | Processor time in 15 s |
@@ -177,7 +219,20 @@ The increase stays, as it is the history of the four terminals. A full one takes
 - It is for plain text, ignores the case of A to Z only, and cannot replace. It shows at most 5,000 lines. **Ctrl+P** looks at no more than 200,000 files.
 - Files in a folder that is ignored cannot be found, also when you want to. Binary files and those over 16 MB are left out.
 - The results do not follow later changes. Search again for that.
-- In a terminal, **Ctrl+P** and **Ctrl+Shift+F** go to the program. Use the buttons above the explorer or click somewhere else first.
+- In a terminal, **Ctrl+P** and **Ctrl+Shift+F** go to the program. **Ctrl+Shift+G** does not. Use the buttons above the explorer or click somewhere else first.
+
+**Git**
+
+- It is found in the folder you opened, or in the folders right inside. A repository deeper down has to be opened as a folder of its own. One around the folder is not used.
+- Whole files are staged, not single lines. There is no history, no list of branches, no way to change or make one, no amending and no way to discard a change. Use a terminal for these.
+- A repository inside another one, such as a submodule, is listed but not staged from the outer one.
+- Between the last look at the index and the commit, another program could still stage something. That takes some milliseconds. A hook can change what is committed, as in any other use of Git.
+- Git asks nothing in this window. A password for an SSH key or a server has to be known to an agent or the credential manager, or be entered in a terminal. The window of the credential manager has not been tried, as that needs an account.
+- A commit that has to be signed works only if the program for that has a window of its own or needs no answer. This was not tried.
+- The numbers of commits ahead and behind are those of the last fetch.
+- Changes have no syntax colors, cannot be searched, and are shown one below the other, not side by side. A change within a line is not marked. Moved lines are shown as removed and added.
+- What two files in the usual places ignore is known here. A `.gitignore` further down is left to Git, so changes to files that it names can start Git without need.
+- A long path of a file is cut at its end. Point at the row for all of it.
 
 **Editing**
 
@@ -206,6 +261,7 @@ The increase stays, as it is the history of the four terminals. A full one takes
 - The explorer is resized with the mouse only.
 - **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs. In a file, **Tab** and **Shift+Tab** both insert a tab.
 - Icons go by the name only, and cannot be changed. For an ending that several programs use, one was chosen. Folders have the same icon.
+- The interface is set in eXposition Sans, which has the letters of most European languages in Latin script. Others, such as Greek and Cyrillic, come from the fonts of Windows.
 - In the light theme, the edges of some file icons are a little darker than they were drawn.
 
-**Untested**: Codex and other command-line agents, which were not installed, input methods for Chinese, Japanese and Korean, other keyboard layouts, display scaling above 100 %, several monitors, screen readers, network drives, other versions of Windows, macOS and Linux.
+**Untested**: Codex and other command-line agents, which were not installed, input methods for Chinese, Japanese and Korean, other keyboard layouts, display scaling above 100 %, several monitors, screen readers, network drives, fetching and pushing over a network, other versions of Git and Windows, macOS and Linux.

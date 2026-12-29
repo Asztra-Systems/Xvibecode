@@ -34,6 +34,7 @@ use crate::window;
 
 mod explorer;
 mod finding;
+mod source;
 mod watch;
 
 const CONTROL: Modifiers = Modifiers::CONTROL;

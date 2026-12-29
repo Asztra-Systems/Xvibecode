@@ -74,6 +74,7 @@ impl Search {
         if !app.has_roots() {
             return;
         }
+        app.source.close(app);
         app.sidebar.set(true);
         let keyboard = app.keyboard.get_untracked().filter(|view| Some(*view) != self.input.get_untracked());
         self.before.set(keyboard.or(self.before.get_untracked()));

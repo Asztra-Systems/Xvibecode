@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use floem::views::editor::core::xi_rope::Rope;
 
-const BOM: &[u8] = b"\xEF\xBB\xBF";
+pub const BOM: &[u8] = b"\xEF\xBB\xBF";
 /// The editor is slow with larger files, so they are declined.
 const LARGEST: u64 = 16 * 1024 * 1024;
 /// How many names a save tries for its draft.

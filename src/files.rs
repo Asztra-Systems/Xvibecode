@@ -515,6 +515,38 @@ pub fn reveal(_: &Path) -> Result<(), String> {
     Err("Only Windows has it.".into())
 }
 
+/// Show a page in the browser of the user. Windows would start a program just as well, so
+/// this takes nothing else than an address of the web.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn browse(address: &str) -> Result<(), String> {
+    use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    if !address.starts_with("https://") {
+        return Err("That is no address of the web.".into());
+    }
+    let (open, address) = (wide(Path::new("open")), wide(Path::new(address)));
+    // SAFETY: This thread is made for the call and starts COM once. Both texts end in a
+    // zero and live for as long as the call, and the others may be null.
+    let result = unsafe {
+        let started = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let (window, none) = (std::ptr::null_mut(), std::ptr::null());
+        let result = ShellExecuteW(window, open.as_ptr(), address.as_ptr(), none, none, SW_SHOWNORMAL);
+        if started >= 0 {
+            CoUninitialize();
+        }
+        result as usize
+    };
+    // Everything above this means that it worked.
+    if result > 32 { Ok(()) } else { Err(format!("Windows answered with {result}.")) }
+}
+
+#[cfg(not(windows))]
+pub fn browse(_: &str) -> Result<(), String> {
+    Err("Only Windows has it.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
