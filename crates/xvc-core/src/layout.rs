@@ -6,7 +6,8 @@ use floem::kurbo::{Point, Rect, Size};
 
 use crate::look::{GAP, STRIP};
 
-/// A tab.
+/// A tab. The program gives it a number that no other one gets later, as from
+/// [`next_id`](crate::next_id).
 pub type Key = u64;
 
 /// A group of tabs, for as long as it has some.
@@ -109,7 +110,7 @@ struct Split {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Places {
     pub groups: Vec<(GroupKey, Rect)>,
-    pub dividers: Vec<Divider>,
+    pub(crate) dividers: Vec<Divider>,
 }
 
 impl Places {
@@ -141,8 +142,8 @@ impl Places {
 
 /// The gap between two parts, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Divider {
-    pub(crate) key: u64,
+pub(crate) struct Divider {
+    pub key: u64,
     pub is_row: bool,
     pub place: Rect,
     /// Where the first part starts, how much room both have, and how much of it the

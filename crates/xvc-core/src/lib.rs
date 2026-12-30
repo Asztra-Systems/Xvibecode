@@ -22,7 +22,7 @@ use floem::settle::PendingWork;
 pub use dock::{Dock, Move};
 pub use fonts::{CODE, INTERFACE, register_fonts};
 pub use grip::grip;
-pub use layout::{Divider, Group, GroupKey, Key, Layout, Places, Rules, Side, Target};
+pub use layout::{Group, GroupKey, Key, Layout, Places, Rules, Side, Target};
 pub use look::{
     CLOSE_ICON, GAP, PULL, STRIP, focus_ring, icon, outline, pane, raised, scoped, semibold, shortened, tip,
 };

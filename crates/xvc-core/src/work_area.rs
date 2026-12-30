@@ -30,8 +30,8 @@ pub trait TabHost: Copy + 'static {
     /// is held.
     fn face(self, tab: Key) -> Face;
 
-    /// What a tab shows. Asked once for each. `is_shown` is false while it is behind another one
-    /// or hidden with its group.
+    /// What a tab shows. Asked once for each, for as long as it is in the dock. `is_shown` is
+    /// false while it is behind another one or hidden with its group.
     fn body(self, tab: Key, is_shown: Memo<bool>) -> AnyView;
 
     /// What is at the end of the row of a group, for as long as there is that group.
