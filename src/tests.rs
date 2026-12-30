@@ -179,6 +179,17 @@ impl Test {
         }
     }
 
+    /// As another program does it, once a save has written its "a" and before the window has heard of that.
+    #[track_caller]
+    fn rename_once_saved(&self, from: &str, to: &str) {
+        let (from, to) = (self.path(from), self.path(to));
+        let end = Instant::now() + Duration::from_secs(20);
+        while !fs::read(&from).is_ok_and(|text| text.starts_with(b"a//")) || fs::rename(&from, &to).is_err() {
+            assert!(Instant::now() < end, "waited in vain");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Type a command where the keyboard is.
     fn command(&mut self, text: &str) {
         self.write(text);
@@ -412,19 +423,69 @@ fn a_file_that_is_renamed_during_a_save_is_saved_once_at_a_time() {
         let told = told.clone();
         file.save(move |is_saved| told.borrow_mut().push(is_saved));
     }
-    // The first has written its text, and its answer is still on the way.
-    let (from, to) = (test.path("left/app/src/main.rs"), test.path("left/app/src/other.rs"));
-    let end = Instant::now() + Duration::from_secs(20);
-    while !fs::read(&from).is_ok_and(|text| text.starts_with(b"a//")) || fs::rename(&from, &to).is_err() {
-        assert!(Instant::now() < end, "waited in vain");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    test.rename_once_saved("left/app/src/main.rs", "left/app/src/other.rs");
     file.follow((file.path.get_untracked().with_file_name("other.rs"), file.root.get_untracked()));
     test.settle();
     assert_eq!(test.disk("left/app/src/other.rs"), "ab// left\nfn main() {}\n");
     assert!(!test.path("left/app/src/main.rs").exists());
     assert_eq!((file.trouble.get_untracked(), unsaved(&file)), (None, false));
     assert_eq!(*told.borrow(), [true, true], "both hear of it once all of it is on disk");
+}
+
+#[test]
+fn a_file_that_is_renamed_during_a_save_is_not_written_without_need() {
+    let mut test = Test::new();
+    let (file, told) = (test.file("left/app", "src/main.rs"), Rc::new(RefCell::new(Vec::new())));
+    test.window.key_press(Key::Character("a".into()), Code::Unidentified, Modifiers::default());
+    for _ in 0..2 {
+        let told = told.clone();
+        file.save(move |is_saved| told.borrow_mut().push(is_saved));
+    }
+    test.rename_once_saved("left/app/src/main.rs", "left/app/src/other.rs");
+    let written = |test: &Test| fs::metadata(test.path("left/app/src/other.rs")).unwrap().modified().unwrap();
+    let before = written(&test);
+    file.follow((file.path.get_untracked().with_file_name("other.rs"), file.root.get_untracked()));
+    test.settle();
+    assert_eq!(written(&test), before, "the first save has written all of it");
+    assert_eq!((file.trouble.get_untracked(), unsaved(&file)), (None, false));
+    assert_eq!(*told.borrow(), [true, true]);
+}
+
+#[test]
+fn a_file_that_is_renamed_twice_during_a_save_is_known_by_its_new_name() {
+    let mut test = Test::new();
+    let (file, root) = (test.file("left/app", "src/main.rs"), test.root("left/app"));
+    let place = |name: &str| (root.path.join("src").join(name), root.id);
+    test.window.key_press(Key::Character("a".into()), Code::Unidentified, Modifiers::default());
+    file.save(|_| ());
+    test.rename_once_saved("left/app/src/main.rs", "left/app/src/other.rs");
+    file.follow(place("other.rs"));
+    assert_eq!(file.path.get_untracked(), place("other.rs").0, "or it would be opened a second time");
+    assert!(!file.is_held(), "or nobody would look where it went from there");
+    fs::rename(test.path("left/app/src/other.rs"), test.path("left/app/src/third.rs")).unwrap();
+    file.follow(place("third.rs"));
+    test.settle();
+    assert_eq!((file.path.get_untracked(), file.trouble.get_untracked()), (place("third.rs").0, None));
+    test.write("b");
+    test.control("s");
+    assert_eq!(test.disk("left/app/src/third.rs"), "ab// left\nfn main() {}\n");
+    assert!(!unsaved(&file));
+}
+
+#[test]
+fn a_save_of_what_was_undone_does_not_get_in_the_way_of_a_pull() {
+    let mut test = Test::new();
+    let (file, told) = (test.file("left/app", "src/main.rs"), Rc::new(Cell::new(None)));
+    file.hold(|| ());
+    test.write("a");
+    let tell = told.clone();
+    file.save(move |is_saved| tell.set(Some(is_saved)));
+    test.control("z");
+    fs::write(test.path("left/app/src/main.rs"), "pulled\n").unwrap();
+    file.release(None);
+    test.settle();
+    assert_eq!((text(&file).as_str(), file.trouble.get_untracked()), ("pulled\n", None));
+    assert_eq!(told.get(), Some(true));
 }
 
 #[test]

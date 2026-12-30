@@ -65,7 +65,7 @@ pub struct OpenFile {
     save_again: Cell<bool>,
     /// How many are about to move the file. Until they are done nothing reads or writes it.
     held: Cell<usize>,
-    /// Those of them that wait for a save to end.
+    /// What waits for a save to end.
     after_save: RefCell<Vec<Box<dyn FnOnce()>>>,
     /// How often it could not be read in a row.
     failures: Cell<u32>,
@@ -228,7 +228,7 @@ impl OpenFile {
         }
         self.go_on();
         if self.saving.get() {
-            // A release has begun the next one, which answers for this one as well.
+            // The next one has begun at another place, and answers for this one as well.
             return;
         }
         if self.held.get() > 0 && self.save_again.get() {
@@ -275,23 +275,41 @@ impl OpenFile {
             self.root.set(root);
         }
         self.held.set(self.held.get() - 1);
-        if self.held.get() > 0 {
-            return;
-        }
-        // What was read before is about the place it had.
-        self.version.set(self.version.get() + 1);
-        if self.save_again.get() && !self.waiting.borrow().is_empty() {
-            self.begin_save();
-        } else {
-            self.look_at_disk();
+        self.resume();
+        if !self.is_held() && !self.saving.get() {
+            // There was nothing left to write for those who asked.
+            for then in self.waiting.take() {
+                then(true);
+            }
         }
     }
 
     /// Go along with the file, which was moved without being held. A save that runs already is
-    /// about the place it had, and has to end first.
-    pub fn follow(self: &Rc<Self>, place: (PathBuf, Id)) {
-        let file = self.clone();
-        self.hold(move || file.release(Some(place)));
+    /// about the place it had, and has to end before the new one is written or read.
+    pub fn follow(self: &Rc<Self>, (path, root): (PathBuf, Id)) {
+        self.path.set(path);
+        self.root.set(root);
+        if self.saving.get() {
+            let file = self.clone();
+            self.after_save.borrow_mut().push(Box::new(move || file.resume()));
+        } else {
+            self.resume();
+        }
+    }
+
+    /// Begin the save that was asked for meanwhile, if it has something to write. Otherwise see
+    /// what is on disk.
+    fn resume(self: &Rc<Self>) {
+        if self.is_held() || self.path.try_get_untracked().is_none() {
+            return;
+        }
+        // What was read before is about the place it had.
+        self.version.set(self.version.get() + 1);
+        if self.save_again.get() && !self.waiting.borrow().is_empty() && self.unsaved.get_untracked() {
+            self.begin_save();
+        } else {
+            self.look_at_disk();
+        }
     }
 
     /// The version that is on disk, as far as this knows.
