@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use floem::window::Theme;
-use xvc_base::fence;
+use xvc_base::{Expected, fence, replace_file};
 
 use crate::theme::{ACCENTS, Accent};
 
@@ -146,9 +146,8 @@ impl Prefs {
         let folder = self.folder()?;
         fence::check(folder)?;
         fs::create_dir_all(folder)?;
-        let draft = folder.join(format!("{name}.{}", std::process::id()));
-        fs::write(&draft, text)?;
-        fs::rename(draft, folder.join(name))
+        let written = replace_file(&folder.join(name), [text.as_bytes()].into_iter(), Expected::Anything);
+        written.map_err(io::Error::other)
     }
 }
 
@@ -188,6 +187,27 @@ mod tests {
         fs::create_dir(&file).unwrap();
         assert_eq!(prefs.trust(root), None);
         assert!(prefs.set_trust(root, true).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_decision_waits_for_a_program_that_reads_the_record() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const NOBODY_MAY_REPLACE_IT: u32 = 3;
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::in_folder(folder.path().into());
+        prefs.set_trust(Path::new("/a"), true).unwrap();
+        let mut options = fs::File::options();
+        let held =
+            options.read(true).share_mode(NOBODY_MAY_REPLACE_IT).open(folder.path().join("folders.txt")).unwrap();
+        let reader = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(held);
+        });
+        prefs.set_trust(Path::new("/b"), true).unwrap();
+        reader.join().unwrap();
+        assert_eq!(["/a", "/b"].map(|root| prefs.trust(Path::new(root))), [Some(true); 2]);
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1, "nothing stays beside it");
     }
 
     #[test]
