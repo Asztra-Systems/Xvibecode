@@ -664,4 +664,108 @@ mod tests {
             }
         }
     }
+
+    /// Every color of every look, written down once more. The first of a pair is the dark one.
+    #[test]
+    fn every_look_keeps_its_colors() {
+        const LOOKS: [(&str, [&str; 2]); 6] = [
+            (
+                "Electric Violet",
+                [
+                    "101014 18181f 1d1c24 26242f 3d394b f4f5f5 e9e7f0 b0adbb 9c98a8 ffffff0c 25232d 312e3c 787386 2d2939 \
+                     353047 b99aff 9475eb a98cf5 101014 b99aff b99aff 3a2c60 ffffff08 9c98a84d b3d495 e4cc8b 2c271c \
+                     554d34 b42d31",
+                    "e9e7f0 f4f2f9 ffffff ffffff 1d1c24 f4f5f5 101014 494654 5c5868 00000012 e9e7f0 dbd7e6 807b8e e8e5f2 \
+                     dfd9ee 6446ac 6446ac 52378f ffffff 6446ac 573696 e3d9fc 10141c0c 5c586852 30631b 725207 f8f6f2 \
+                     e2dbcb b03035",
+                ],
+            ),
+            (
+                "Slate Blue",
+                [
+                    "141516 1b1c1f 1f2022 27282b 3c3e42 f4f5f5 e4e5e7 abaeb4 969aa1 ffffff0c 242527 2d2e31 737780 2b2c2f \
+                     333438 7199d6 5974a0 536c95 ffffff 7f9fcf a4bde1 2f4260 ffffff08 969aa14d b3d495 e4cc8b 2c271c \
+                     554d34 b42d31",
+                    "e8e9ea f4f4f5 ffffff ffffff 1c1e21 f4f5f5 1c1d20 484b52 5b5e66 00000012 e8e8ea dadbde 7e828a e7e8e9 \
+                     dcdddf 3d6fc4 46638f 3f5a83 ffffff 46638f 3a5784 cfdbec 10141c0c 5b5e6652 30631b 725207 f8f6f2 \
+                     e2dbcb b03035",
+                ],
+            ),
+            (
+                "Cyan",
+                [
+                    "141516 1b1c1f 1f2022 27282b 3c3e42 f4f5f5 e4e5e7 abaeb4 969aa1 ffffff0c 242527 2d2e31 737780 2b2c2f \
+                     333438 5dd6ed 45c5e3 67d9ee 101014 5dd6ed 82e3f2 164558 ffffff08 969aa14d b3d495 e4cc8b 2c271c \
+                     554d34 b42d31",
+                    "e8e9ea f4f4f5 ffffff ffffff 1c1e21 f4f5f5 1c1d20 484b52 5b5e66 00000012 e8e8ea dadbde 7e828a e7e8e9 \
+                     dcdddf 00708c 00677d 005367 ffffff 007891 005c70 c4edf6 10141c0c 5b5e6652 30631b 725207 f8f6f2 \
+                     e2dbcb b03035",
+                ],
+            ),
+            (
+                "Emerald",
+                [
+                    "141516 1b1c1f 1f2022 27282b 3c3e42 f4f5f5 e4e5e7 abaeb4 969aa1 ffffff0c 242527 2d2e31 737780 2b2c2f \
+                     333438 63d9ab 4dc59a 70d9ab 101014 62d9a9 83e1b9 163f34 ffffff08 969aa14d b3d495 e4cc8b 2c271c \
+                     554d34 b42d31",
+                    "e8e9ea f4f4f5 ffffff ffffff 1c1e21 f4f5f5 1c1d20 484b52 5b5e66 00000012 e8e8ea dadbde 7e828a e7e8e9 \
+                     dcdddf 09704b 086747 085339 ffffff 087754 075a43 c6efdd 10141c0c 5b5e6652 30631b 725207 f8f6f2 \
+                     e2dbcb b03035",
+                ],
+            ),
+            (
+                "Amber",
+                [
+                    "141516 1b1c1f 1f2022 27282b 3c3e42 f4f5f5 e4e5e7 abaeb4 969aa1 ffffff0c 242527 2d2e31 737780 2b2c2f \
+                     333438 f5b75a f1af4e f7c26b 101014 f4ba61 f7cc89 513716 ffffff08 969aa14d b3d495 e4cc8b 2c271c \
+                     554d34 b42d31",
+                    "e8e9ea f4f4f5 ffffff ffffff 1c1e21 f4f5f5 1c1d20 484b52 5b5e66 00000012 e8e8ea dadbde 7e828a e7e8e9 \
+                     dcdddf 955006 8e4d09 763c08 ffffff 985507 784109 fce4be 10141c0c 5b5e6652 30631b 725207 f8f6f2 \
+                     e2dbcb b03035",
+                ],
+            ),
+            (
+                "Rose",
+                [
+                    "141516 1b1c1f 1f2022 27282b 3c3e42 f4f5f5 e4e5e7 abaeb4 969aa1 ffffff0c 242527 2d2e31 737780 2b2c2f \
+                     333438 ff97be f284ab f8a2c1 101014 f996b7 ffadcb 51283d ffffff08 969aa14d b3d495 e4cc8b 2c271c \
+                     554d34 b42d31",
+                    "e8e9ea f4f4f5 ffffff ffffff 1c1e21 f4f5f5 1c1d20 484b52 5b5e66 00000012 e8e8ea dadbde 7e828a e7e8e9 \
+                     dcdddf a03261 a32d5d 88244d ffffff af3766 8a244e fbd5e6 10141c0c 5b5e6652 30631b 725207 f8f6f2 \
+                     e2dbcb b03035",
+                ],
+            ),
+        ];
+        /// The shadow and the sixteen of a terminal, which no accent changes.
+        const OWN: [&str; 2] = [
+            "00000082 33353a e07b80 8fc17a d9b96c 79a5e3 c590d9 68bcc7 c9ccd1 858a93 f0959a b3d495 f0d58f a4bde1 \
+             dcb0ea 92d6df f4f5f5",
+            "10141c30 1c1d20 b03035 30631b 725207 2b5fae 8a3a9f 11666f 5b5e66 6e727a c9403f 3f7d26 8f6a0c 3d6fc4 \
+             9f4fb5 1a7c87 484b52",
+        ];
+        let written = |colors: &[Color]| {
+            let written = colors.iter().map(|color| {
+                let color = color.to_rgba8();
+                let clear = if color.a == 255 { String::new() } else { format!("{:02x}", color.a) };
+                format!("{:02x}{:02x}{:02x}{clear}", color.r, color.g, color.b)
+            });
+            written.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(ACCENTS.each_ref().map(|accent| accent.name), LOOKS.map(|(name, _)| name));
+        for (accent, (name, looks)) in ACCENTS.iter().zip(LOOKS) {
+            for (theme, look, own) in [(Theme::Dark, looks[0], OWN[0]), (Theme::Light, looks[1], OWN[1])] {
+                let c = accent.colors(theme);
+                let grounds = [c.window, c.explorer, c.editor, c.raised, c.tooltip, c.on_tooltip];
+                let texts = [c.text, c.muted, c.subtle];
+                let lines = [c.ring, c.rule, c.border, c.strong_border];
+                let marks = [c.hover, c.selected, c.focus];
+                let accents = [c.primary, c.primary_hover, c.on_primary, c.accent, c.accent_text, c.selection];
+                let others = [c.current_line, c.scrollbar];
+                let states = [c.good, c.warning, c.warning_back, c.warning_border, c.close];
+                let all = [&grounds[..], &texts, &lines, &marks, &accents, &others, &states].concat();
+                assert_eq!(written(&all), look, "{name}, {theme:?}");
+                assert_eq!(written(&[&[c.shadow][..], &c.ansi].concat()), own, "{name}, {theme:?}");
+            }
+        }
+    }
 }
