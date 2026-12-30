@@ -161,7 +161,7 @@ With two folders for the start, seven times each, and two trusted repositories f
 | Handles and threads | 722 and 30 | 337 and 13 |
 | Program file | 32,619,520 bytes | 29,133,312 bytes |
 
-Nearly all of the difference is the way to the graphics card. Before, the library that draws started every driver for Vulkan, Direct3D 12 and OpenGL, for both cards, and used one of them. Now Xvibecode first asks whether OpenGL can do what is needed, and then only that is started. Where it cannot, or where a driver takes more than five seconds to answer, all is as before, and without a graphics card the processor draws. An empty window of this library takes 109 MB with OpenGL, so there is little left to save.
+Nearly all of the difference is the way to the graphics card. Before, the library that draws started every driver for Vulkan, Direct3D 12 and OpenGL, for both cards, and used one of them. Now Xvibecode first asks whether OpenGL can do what is needed, and then only that is started. Where it cannot, all is as before. If a driver takes more than five seconds to answer, only those for Vulkan and Direct3D 12 are started. Without a graphics card the processor draws. An empty window of this library takes 109 MB with OpenGL, so there is little left to save.
 
 Windows checks a program file that it has not seen before. The first key was then answered after 827 ms, against 1,216 ms before. A start right after the computer was restarted was not measured.
 

@@ -1,6 +1,6 @@
 //! The whole window without a screen, over folders that are thrown away.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -388,6 +388,67 @@ fn an_edit_made_during_a_save_stays_unsaved() {
 }
 
 #[test]
+fn what_is_undone_during_a_save_is_not_lost_with_its_tab() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    let file = test.file("left/app", "src/main.rs");
+    test.write("a");
+    file.save(|_| ());
+    test.window.key_press(Key::Character("z".into()), Code::Unidentified, CONTROL);
+    assert_eq!(text(&file), "// left\nfn main() {}\n");
+    assert!(!test.app.close(Closing::Tab(file.id)), "the disk is about to have something else");
+    test.app.save_and_close();
+    test.settle();
+    assert_eq!(test.disk("left/app/src/main.rs"), "// left\nfn main() {}\n");
+    assert!(test.above().is_empty());
+}
+
+#[test]
+fn a_file_that_is_renamed_during_a_save_is_saved_once_at_a_time() {
+    let mut test = Test::new();
+    let (file, told) = (test.file("left/app", "src/main.rs"), Rc::new(RefCell::new(Vec::new())));
+    for letter in ["a", "b"] {
+        test.window.key_press(Key::Character(letter.into()), Code::Unidentified, Modifiers::default());
+        let told = told.clone();
+        file.save(move |is_saved| told.borrow_mut().push(is_saved));
+    }
+    // The first has written its text, and its answer is still on the way.
+    let (from, to) = (test.path("left/app/src/main.rs"), test.path("left/app/src/other.rs"));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !fs::read(&from).is_ok_and(|text| text.starts_with(b"a//")) || fs::rename(&from, &to).is_err() {
+        assert!(Instant::now() < end, "waited in vain");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    file.follow((file.path.get_untracked().with_file_name("other.rs"), file.root.get_untracked()));
+    test.settle();
+    assert_eq!(test.disk("left/app/src/other.rs"), "ab// left\nfn main() {}\n");
+    assert!(!test.path("left/app/src/main.rs").exists());
+    assert_eq!((file.trouble.get_untracked(), unsaved(&file)), (None, false));
+    assert_eq!(*told.borrow(), [true, true], "both hear of it once all of it is on disk");
+}
+
+#[test]
+fn a_file_can_be_closed_before_it_is_let_go_of() {
+    let mut test = Test::new();
+    let root = test.root("left/app");
+    let path = root.path.join("src").join("main.rs");
+    let open = || OpenFile::new(test.app.scope.create_child(), root.id, path.clone(), disk::load(&path).unwrap());
+    // Git holds it.
+    let held = open();
+    held.hold(|| ());
+    held.close();
+    held.release(None);
+    // It is renamed elsewhere, and the first of two saves has not ended.
+    let renamed = open();
+    renamed.save(|_| ());
+    renamed.save(|_| ());
+    renamed.follow((path.with_file_name("other.rs"), root.id));
+    renamed.close();
+    test.settle();
+    assert!(!test.path("left/app/src/other.rs").exists());
+}
+
+#[test]
 fn a_change_from_elsewhere_is_never_overwritten() {
     let mut test = Test::new();
     let (file, path) = (test.file("left/app", "src/main.rs"), "left/app/src/main.rs");
@@ -513,6 +574,43 @@ fn the_window_closes_only_after_an_answer() {
     test.settle();
     assert!(test.window.is_window_closed());
     assert_eq!(test.disk("left/app/src/main.rs"), "// left\nfn main() {}\n");
+}
+
+#[test]
+fn a_window_stays_open_for_files_that_move_behind_its_question() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    test.file("left/app", "src/main.rs");
+    test.write("L");
+    test.choose("right/app", "src/main.rs");
+    test.key(Key::Named(NamedKey::F2), Modifiers::default());
+    test.write("other");
+    let naming = test.app.tree.naming.get_untracked().expect("a name to type");
+    assert!(!test.app.close(Closing::Window));
+    test.app.finish_naming(&naming, false);
+    assert!(test.app.is_busy_with_files());
+    test.app.close_anyway();
+    assert!(!test.is_asked());
+    assert!(test.notice().contains("The window stays open"), "{}", test.notice());
+    test.settle();
+    assert!(!test.window.is_window_closed());
+    assert!(test.path("right/app/src/other.rs").exists());
+    // Nothing is in the way any more.
+    assert!(!test.app.close(Closing::Window));
+    test.app.close_anyway();
+    test.settle();
+    assert!(test.window.is_window_closed());
+}
+
+/// What Windows calls a failure ends the program in the library that draws. The function that keeps it from that comes
+/// from another library, so only the program itself can tell that it is the one that is called.
+#[cfg(windows)]
+#[test]
+#[allow(unsafe_code)]
+fn a_picture_that_is_not_shown_ends_nothing() {
+    use windows_sys::Win32::Graphics::OpenGL::SwapBuffers;
+    // SAFETY: without a window there is nothing to do.
+    assert_eq!(unsafe { SwapBuffers(std::ptr::null_mut()) }, 1);
 }
 
 #[test]

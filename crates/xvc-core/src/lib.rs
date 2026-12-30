@@ -4,9 +4,17 @@
 //! program says itself.
 
 mod fonts;
+#[cfg(windows)]
+mod graphics;
 mod grip;
 mod look;
 mod palette;
+mod start;
+
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+use floem::prelude::*;
+use floem::settle::PendingWork;
 
 pub use fonts::{CODE, INTERFACE, register_fonts};
 pub use grip::grip;
@@ -14,3 +22,26 @@ pub use look::{
     CLOSE_ICON, GAP, PULL, STRIP, focus_ring, icon, outline, pane, raised, scoped, semibold, shortened, tip,
 };
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
+pub use start::{Begun, Graphics, begin, run};
+
+/// A number that nothing else has got from here.
+pub fn next_id() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Relaxed)
+}
+
+/// Run `work` on a thread of its own and `done` with the result on this one.
+/// If `scope` has ended by then, the result is dropped.
+pub fn background<T: Send + 'static>(
+    scope: Scope,
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(T) + 'static,
+) {
+    let send = scope.create_sender(done);
+    // A test can wait for this to end.
+    let pending = PendingWork::current().guard("background work");
+    std::thread::spawn(move || {
+        send(work());
+        drop(pending);
+    });
+}

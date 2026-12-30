@@ -6,17 +6,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use floem::ViewId;
 use floem::kurbo::{Point, Size};
 use floem::prelude::*;
-use floem::settle::PendingWork;
 use floem::window::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use rfd::FileDialog;
 use xvc_core::set_palette;
+pub use xvc_core::{background, next_id};
 
 use crate::arrange::Job;
 use crate::diff::Diff;
@@ -38,27 +37,6 @@ use crate::watch::Watch;
 /// Names a root or a file for as long as the window has it. A folder that is
 /// removed and added again gets another one.
 pub type Id = u64;
-
-pub fn next_id() -> Id {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_add(1, Relaxed)
-}
-
-/// Run `work` on a thread of its own and `done` with the result on this one.
-/// If `scope` has ended by then, the result is dropped.
-pub fn background<T: Send + 'static>(
-    scope: Scope,
-    work: impl FnOnce() -> T + Send + 'static,
-    done: impl FnOnce(T) + 'static,
-) {
-    let send = scope.create_sender(done);
-    // A test can wait for this to end.
-    let pending = PendingWork::current().guard("background work");
-    std::thread::spawn(move || {
-        send(work());
-        drop(pending);
-    });
-}
 
 /// A match in a file, as it was when it was found.
 pub struct Place {
@@ -1094,18 +1072,7 @@ impl App {
 
     /// Close it, or ask first if something would be lost. Whether it was closed.
     pub fn close(self, closing: Closing) -> bool {
-        if closing == Closing::Window && self.is_busy_with_files() {
-            let why =
-                "The window stays open until the files are where they should go. Stop that first to close it now.";
-            self.notice.set(Some(why.into()));
-            return false;
-        }
-        let of_git = match closing {
-            Closing::Window => Some(None),
-            Closing::Root(id) => Some(Some(id)),
-            _ => None,
-        };
-        if of_git.is_some_and(|root| self.is_git_at_work(root)) {
+        if self.is_at_work(closing) {
             return false;
         }
         let is_meant = |tab: &Tab| match closing {
@@ -1130,6 +1097,22 @@ impl App {
         false
     }
 
+    /// Whether something is still being done there, which is not to be cut off. The user is told.
+    fn is_at_work(self, closing: Closing) -> bool {
+        if closing == Closing::Window && self.is_busy_with_files() {
+            let why =
+                "The window stays open until the files are where they should go. Stop that first to close it now.";
+            self.notice.set(Some(why.into()));
+            return true;
+        }
+        let of_git = match closing {
+            Closing::Window => Some(None),
+            Closing::Root(id) => Some(Some(id)),
+            _ => None,
+        };
+        of_git.is_some_and(|root| self.is_git_at_work(root))
+    }
+
     /// Whether Git still does something there, which is not to be cut off. The user is told.
     fn is_git_at_work(self, root: Option<Id>) -> bool {
         let Some(repo) = self.busy_repo(root) else { return false };
@@ -1149,7 +1132,7 @@ impl App {
     pub fn close_anyway(self) {
         if let Some(Question::Close { closing, .. }) = self.question.get_untracked() {
             self.question.set(None);
-            self.finish_closing(closing);
+            self.close_after_question(closing);
         }
     }
 
@@ -1180,11 +1163,16 @@ impl App {
                 self.question.set(None);
                 match failed.get() {
                     Some(id) => self.show(id),
-                    None if is_all_saved() => self.finish_closing(closing),
+                    None if is_all_saved() => self.close_after_question(closing),
                     None => _ = self.close(closing),
                 }
             });
         }
+    }
+
+    /// Something can have begun behind the question. Then all of it stays.
+    fn close_after_question(self, closing: Closing) {
+        if self.is_at_work(closing) { self.return_keyboard() } else { self.finish_closing(closing) }
     }
 
     fn finish_closing(self, closing: Closing) {
