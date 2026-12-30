@@ -16,6 +16,7 @@ use floem::ui_events::pointer::PointerButton;
 use floem::views::editor::command::CommandExecuted;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::text::{SimpleStyling, WrapMethod};
+use xvc_core::scoped;
 
 use crate::app::{App, Id};
 use crate::diff::Between;
@@ -26,7 +27,6 @@ use crate::frame::Menu;
 use crate::git::{Change, Name, Status, What};
 use crate::repos::{Entry, Found, Repo, count};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, semibold, shortened};
-use crate::window::scoped;
 
 /// How high the message is. A longer one is scrolled.
 const MESSAGE: f64 = 68.0;
@@ -367,9 +367,9 @@ fn chooser(app: App) -> impl IntoView {
                 .border_radius(7.0)
                 .background(c.window)
                 .hover(|s| s.background(c.hover))
-                .apply(theme::focus_ring(c))
+                .apply(theme::focus_ring())
         });
-    theme::tip(app, choose, part(|entry| &entry.2)).style(|s| s.flex_shrink(0.0).margin_horiz(10.0))
+    theme::tip(choose, part(|entry| &entry.2)).style(|s| s.flex_shrink(0.0).margin_horiz(10.0))
 }
 
 /// Every repository, and the folders without one.
@@ -618,7 +618,7 @@ fn branch(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
                 let s = s.apply(theme::weighty(c, Weight::Plain)).height(24.0).padding_horiz(8.0);
                 s.apply_if(!shown(), |s| s.color(c.subtle).background(Color::TRANSPARENT))
             });
-        theme::tip(app, button, tip).style(|s| s.flex_shrink(0.0))
+        theme::tip(button, tip).style(|s| s.flex_shrink(0.0))
     };
     let is_on = |also: Box<dyn Fn() -> bool>| -> Rc<dyn Fn() -> bool> {
         let is_free = is_free.clone();
@@ -649,7 +649,7 @@ fn branch(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
             });
             s.width_full().gap(6.0).padding_horiz(10.0).padding_bottom(8.0).apply_if(!has_any, |s| s.hide())
         });
-    let line = theme::tip(app, line, tip).style(|s| s.width_full());
+    let line = theme::tip(line, tip).style(|s| s.width_full());
     Stack::vertical().children((line, going_on, row)).style(|s| s.width_full().flex_shrink(0.0).padding_top(4.0))
 }
 
@@ -828,8 +828,7 @@ fn commit(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
             let s = s.apply(theme::weighty(c, weight)).width_full().min_width(0.0);
             s.apply_if(weight == Weight::Plain, |s| s.color(c.subtle).background(Color::TRANSPARENT))
         });
-    let act =
-        theme::tip(app, act, tip).style(|s| s.margin_horiz(10.0).margin_vert(8.0).flex_shrink(0.0).min_width(0.0));
+    let act = theme::tip(act, tip).style(|s| s.margin_horiz(10.0).margin_vert(8.0).flex_shrink(0.0).min_width(0.0));
 
     // What is only in an editor is in no commit.
     let of_files = repo.clone();
@@ -1045,7 +1044,7 @@ fn sign(
             let s = s.size(22.0, 22.0).items_center().justify_center().border_radius(5.0).focus_none();
             s.hover(|s| s.background(c.selected))
         });
-    theme::tip(app, button, move || name.clone()).style(|s| s.flex_shrink(0.0))
+    theme::tip(button, move || name.clone()).style(|s| s.flex_shrink(0.0))
 }
 
 fn group_view(app: App, repo: &Rc<Repo>, group: Group, number: usize) -> impl IntoView + use<> {
@@ -1197,7 +1196,7 @@ fn file_view(
                 .hover(|s| s.background(c.hover))
                 .apply_opt(fill, |s, fill| s.background(fill).hover(|s| s.background(fill)))
         });
-    theme::tip(app, line, tip).style(|s| s.width_full())
+    theme::tip(line, tip).style(|s| s.width_full())
 }
 
 /// The branch of what is in front, in the line at the bottom.
@@ -1234,7 +1233,7 @@ pub fn status(app: App) -> impl IntoView {
         .style(move |s| {
             let c = app.colors();
             let s = s.height(20.0).gap(5.0).padding_horiz(6.0).items_center().border_radius(5.0);
-            s.hover(|s| s.background(c.hover)).apply(theme::focus_ring(c))
+            s.hover(|s| s.background(c.hover)).apply(theme::focus_ring())
         });
-    theme::tip(app, button, tip).style(move |s| s.flex_shrink(0.0).apply_if(status().is_none(), |s| s.hide()))
+    theme::tip(button, tip).style(move |s| s.flex_shrink(0.0).apply_if(status().is_none(), |s| s.hide()))
 }

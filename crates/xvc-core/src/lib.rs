@@ -3,8 +3,12 @@
 //! It knows how a window starts and how what is open is arranged in it. What that is, a
 //! program says itself.
 
+mod fonts;
 #[cfg(windows)]
 mod graphics;
+mod grip;
+mod look;
+mod palette;
 mod start;
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -12,6 +16,12 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use floem::prelude::*;
 use floem::settle::PendingWork;
 
+pub use fonts::{CODE, INTERFACE, register_fonts};
+pub use grip::grip;
+pub use look::{
+    CLOSE_ICON, GAP, PULL, STRIP, focus_ring, icon, outline, pane, raised, scoped, semibold, shortened, tip,
+};
+pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
 pub use start::{Begun, Graphics, begin, run};
 
 /// A number that nothing else has got from here.

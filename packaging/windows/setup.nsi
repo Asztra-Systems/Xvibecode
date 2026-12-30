@@ -92,7 +92,7 @@ FunctionEnd
 Section
   !insertmacro WAIT_UNTIL_CLOSED
   SetOutPath "$INSTDIR\licenses"
-  File "..\..\assets\fonts\LICENSE-eXposition-Sans.txt"
+  File "..\..\crates\xvc-core\assets\fonts\LICENSE-eXposition-Sans.txt"
   File "..\..\assets\icons\LICENSE-Lucide.txt"
   File "..\..\src\file_icons\LICENSE-Material.txt"
   File "..\..\src\file_icons\LICENSE-VSCode.txt"

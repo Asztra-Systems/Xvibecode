@@ -199,7 +199,7 @@ Drag a tab by its name.
 
 What is colored is where the tab will be, at the size it will have. **Esc**, or letting go anywhere else, puts it back. A group without tabs closes by itself, and its neighbor takes the space. A split that would leave too little room is not offered.
 
-Drag the grips between groups to resize them. In a small window, groups shrink together and keep their proportions.
+Drag the grips between groups to resize them. With the keyboard, **Shift+Tab** goes from the explorer back past the tabs to the grips between groups beside each other, then to the one beside the explorer. The left and right arrow keys move the grip you are on. In a small window, groups shrink together and keep their proportions.
 
 Moving a tab only changes where it is shown. A file keeps its unsaved text, undo history, cursor, selection and what you were looking for in it. A terminal keeps its process, folder, history and selection, and its program is told the new size. The keyboard goes with the tab.
 

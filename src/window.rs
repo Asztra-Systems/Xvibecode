@@ -12,9 +12,10 @@ use floem::accesskit::Role;
 use floem::event::{DragConfig, EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{Point, Rect};
 use floem::prelude::*;
-use floem::style::{CursorStyle, FocusScope};
+use floem::style::FocusScope;
 use floem::text::FontWeight;
 use floem::ui_events::pointer::PointerButton;
+use xvc_core::{PULL, grip, scoped};
 
 use crate::app::{App, Ask, Choice, Closing, Id, Launch, Question, Shown, Tab as Open};
 use crate::disk::{self, Kind, Trouble};
@@ -28,17 +29,15 @@ use crate::{arrange, diff, explorer, find, frame, keys, quick, screen, search, s
 
 /// How wide the explorer is at first, at least and at most.
 const EXPLORER: (f64, f64, f64) = (228.0, 180.0, 420.0);
-/// How far something is pulled before it comes along. A press is seldom quite still.
-pub const PULL: f64 = 6.0;
 /// A group that is narrower than this needs its row for the tabs.
 const NARROW: f64 = 300.0;
 
 pub fn view(app: App) -> impl IntoView {
     let width = RwSignal::new(EXPLORER.0);
     let shows_folders = move || app.sidebar.get() && app.has_roots();
-    let parts = (theme::outline(app), explorer::view(app), search::view(app), source::view(app));
+    let parts = (theme::outline(), explorer::view(app), search::view(app), source::view(app));
     let sidebar = Stack::new().children(parts).style(move |s| {
-        s.apply(theme::pane(app.colors().explorer))
+        s.apply(theme::pane(app.colors().side_pane))
             .width(width.get())
             .max_width(50.pct())
             .height_full()
@@ -46,7 +45,7 @@ pub fn view(app: App) -> impl IntoView {
             .apply_if(!shows_folders(), |s| s.hide())
     });
     let drag = move |at: Point| width.set((at.x - 1.5 * theme::GAP).clamp(EXPLORER.1, EXPLORER.2));
-    let grip = grip(app, true, drag).style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
+    let grip = grip(true, "Resize the explorer", drag).style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
     let panes = Stack::horizontal()
         .children((sidebar, grip, work(app)))
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(theme::GAP));
@@ -250,12 +249,6 @@ fn at(place: Rect) -> floem::style::Style {
         .pointer_events_auto()
 }
 
-/// Children that come and go end with what they depend on here, and not after it.
-pub fn scoped(stack: Stack) -> Stack {
-    stack.view_id().set_scope(Scope::current());
-    stack
-}
-
 fn group(app: App, key: Part) -> impl IntoView {
     let place = Memo::new(move |_| app.places.with(|places| places.group(key)));
     let is_empty =
@@ -270,8 +263,8 @@ fn group(app: App, key: Part) -> impl IntoView {
             .justify_center()
             .apply_if(!is_empty.get(), |s| s.hide())
     });
-    Stack::vertical().children((theme::outline(app), tabs(app, key), empty)).style(move |s| match place.get() {
-        Some(place) => s.apply(theme::pane(app.colors().editor)).apply(at(place)),
+    Stack::vertical().children((theme::outline(), tabs(app, key), empty)).style(move |s| match place.get() {
+        Some(place) => s.apply(theme::pane(app.colors().pane)).apply(at(place)),
         None => s.hide(),
     })
 }
@@ -330,7 +323,7 @@ fn divider(app: App, key: Part) -> impl IntoView {
         let to = to - work.visual_rect_no_clip().origin().to_vec2();
         app.layout.update(|layout| layout.resize(&divider, to));
     };
-    grip(app, is_row, drag).style(move |s| match place.get() {
+    grip(is_row, "Resize the groups", drag).style(move |s| match place.get() {
         Some(divider) => s.apply(at(divider.place)),
         None => s.hide(),
     })
@@ -344,10 +337,13 @@ fn dragged(app: App) -> impl IntoView {
         let Some(Aim { to, place }) = aim.get() else { return s.hide() };
         let (c, s) = (app.colors(), s.apply(at(place)));
         if matches!(to, To::Work(Target::In(_, index)) if index != usize::MAX) {
-            return s.background(c.accent).border_radius(1.0);
+            return s.background(c.accent_line).border_radius(1.0);
         }
         let round = if matches!(to, To::Folder(..)) { 7.0 } else { 12.0 };
-        s.background(c.accent.with_alpha(0.16)).border(2.0).border_color(c.accent.with_alpha(0.75)).border_radius(round)
+        s.background(c.accent_line.with_alpha(0.16))
+            .border(2.0)
+            .border_color(c.accent_line.with_alpha(0.75))
+            .border_radius(round)
     });
     let name = move |held: Held| {
         let (sign, name) = match &held {
@@ -420,44 +416,6 @@ fn landing(app: App) -> impl IntoView {
             }
         })
         .style(move |s| s.absolute().inset(0.0).z_index(20).apply_if(!is_over.get(), |s| s.hide()))
-}
-
-/// The gap between two panes, which are beside each other in a row. All of it can be
-/// dragged, and `drag` is told where in the window it was brought.
-fn grip(app: App, is_row: bool, drag: impl Fn(Point) + 'static) -> impl IntoView {
-    let (dragging, hovered) = (RwSignal::new(false), RwSignal::new(false));
-    let mark = Empty::new().style(move |s| {
-        let c = app.colors();
-        let is_held = dragging.get() || hovered.get();
-        let (thick, long) = if is_held { (4.0, 44.0) } else { (3.0, 28.0) };
-        let s = if is_row { s.size(thick, long) } else { s.size(long, thick) };
-        s.border_radius(thick / 2.0).background(if is_held { c.accent } else { c.strong_border.with_alpha(0.6) })
-    });
-    let grip = Stack::new();
-    let id = grip.view_id();
-    grip.children(mark)
-        .on_event_stop(listener::PointerDown, move |cx, press| {
-            if let Some(pointer) = press.pointer.pointer_id {
-                cx.request_pointer_capture(pointer);
-                dragging.set(true);
-            }
-        })
-        .on_event_stop(listener::PointerMove, move |_, moved| {
-            if dragging.get_untracked() {
-                drag(id.visual_rect_no_clip().origin() + moved.current.logical_point().to_vec2());
-            }
-        })
-        .on_event_stop(listener::PointerUp, move |_, _| dragging.set(false))
-        .on_event_cont(listener::PointerEnter, move |_, _| hovered.set(true))
-        .on_event_cont(listener::PointerLeave, move |_, _| hovered.set(false))
-        .style(move |s| {
-            let s = s.flex_shrink(0.0).items_center().justify_center();
-            if is_row {
-                s.width(theme::GAP).height_full().cursor(CursorStyle::ColResize)
-            } else {
-                s.height(theme::GAP).width_full().cursor(CursorStyle::RowResize)
-            }
-        })
 }
 
 /// A row of tabs, and what can be done with the terminal in front.
@@ -652,9 +610,9 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
                 .border_radius(5.0)
                 .color(if is_active() { c.text } else { c.muted })
                 .hover(|s| s.color(c.text))
-                .apply(theme::focus_ring(c))
+                .apply(theme::focus_ring())
         });
-    let label = theme::tip(app, label, path);
+    let label = theme::tip(label, path);
     let shows_close = move || is_active() || is_near.get() || has_keys.get();
     let close = Button::new()
         .children(icon(app, || icons::CLOSE, 13.0, move |c| if shows_close() { c.subtle } else { Color::TRANSPARENT }))
@@ -669,7 +627,7 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
                 .justify_center()
                 .border_radius(5.0)
                 .hover(|s| s.background(c.hover))
-                .apply(theme::focus_ring(c))
+                .apply(theme::focus_ring())
         });
     let close_view = close.view_id();
     let tab = Stack::horizontal().children((label, close));
@@ -730,7 +688,7 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
     tab.style(move |s| {
         let c = app.colors();
         let line = match is_active() {
-            true if app.current.get() == Some(id) => c.accent.with_alpha(0.75),
+            true if app.current.get() == Some(id) => c.accent_line.with_alpha(0.75),
             true => c.strong_border.with_alpha(0.6),
             false => Color::TRANSPARENT,
         };

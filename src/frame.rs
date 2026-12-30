@@ -150,10 +150,9 @@ fn workspace(app: App) -> impl IntoView {
                 .items_center()
                 .border_radius(7.0)
                 .hover(|s| s.background(c.hover))
-                .apply(theme::focus_ring(c))
+                .apply(theme::focus_ring())
         });
-    let choose =
-        theme::tip(app, choose, paths).style(move |s| s.min_width(0.0).apply_if(!app.has_roots(), |s| s.hide()));
+    let choose = theme::tip(choose, paths).style(move |s| s.min_width(0.0).apply_if(!app.has_roots(), |s| s.hide()));
     let title = Label::new("Xvibecode")
         .style(move |s| s.apply(semibold()).margin_left(8.0).apply_if(app.has_roots(), |s| s.hide()));
     Stack::horizontal().children((choose, title)).style(|s| s.min_width(0.0).items_center())

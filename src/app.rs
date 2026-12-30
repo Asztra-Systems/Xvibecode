@@ -14,6 +14,7 @@ use floem::prelude::*;
 use floem::window::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use rfd::FileDialog;
+use xvc_core::set_palette;
 pub use xvc_core::{background, next_id};
 
 use crate::arrange::Job;
@@ -272,6 +273,7 @@ impl App {
             maximized: RwSignal::new(false),
             keyboard: RwSignal::new(None),
         };
+        app.show_colors(theme, app.accent.get_untracked());
         app.follow_workspace();
         app.follow_trust();
         app
@@ -332,6 +334,7 @@ impl App {
     pub fn show_colors(self, theme: Theme, accent: &'static Accent) {
         self.theme.set(theme);
         self.accent.set(accent);
+        set_palette(&accent.colors(theme).palette);
         for terminal in self.terminals() {
             *terminal.shared.colors.lock().unwrap() = accent.colors(theme);
         }
