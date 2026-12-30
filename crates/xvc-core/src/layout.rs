@@ -387,6 +387,13 @@ impl Layout {
         self.use_group(key);
     }
 
+    /// Bring a tab to the front of its group, and leave it at that.
+    pub(crate) fn uncover(&mut self, tab: Key) {
+        if let Some(key) = self.group_of(tab).map(|group| group.key) {
+            self.group_mut(key).expect("just found").front = Some(tab);
+        }
+    }
+
     pub(crate) fn show_bottom(&mut self, is_shown: bool) {
         self.is_bottom_shown = is_shown;
     }

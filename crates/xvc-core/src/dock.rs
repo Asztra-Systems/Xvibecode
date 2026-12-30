@@ -91,9 +91,12 @@ impl Dock {
         });
     }
 
-    /// Move a tab, and bring it to the front there. It stays if it cannot be there.
+    /// Move a tab, and bring it to the front there. It stays if it cannot be there. One that closed meanwhile does not
+    /// come back.
     pub fn put(self, tab: Key, to: Target) {
-        self.layout.update(|layout| layout.put(tab, to));
+        if self.layout.with_untracked(|layout| layout.group_of(tab).is_some()) {
+            self.layout.update(|layout| layout.put(tab, to));
+        }
     }
 
     /// Have a new tab where an old one was, also in the order in which they were used.
@@ -104,6 +107,11 @@ impl Dock {
     /// Bring a tab to the front of its group, which is in use from now on.
     pub fn show(self, tab: Key) {
         self.layout.update(|layout| layout.show(tab));
+    }
+
+    /// Bring a tab to the front of its group. It does not count as used, and the group in use stays that.
+    pub fn uncover(self, tab: Key) {
+        self.layout.update(|layout| layout.uncover(tab));
     }
 
     /// Take these away. In each group, the one next to it comes to the front.
@@ -315,5 +323,25 @@ mod tests {
         dock.add(2, Target::In(group(2), usize::MAX), false);
         assert_eq!((others(), dock.current.get_untracked()), (Some(3), Some(1)));
         assert_eq!(dock.layout.with_untracked(Layout::in_front), [1, 2, 3]);
+        // Nor does one that comes up there.
+        dock.uncover(4);
+        assert_eq!((others(), dock.current.get_untracked()), (Some(3), Some(1)));
+        assert_eq!(dock.layout.with_untracked(Layout::in_front), [1, 4, 3]);
+        dock.add(5, Target::In(group(1), usize::MAX), false);
+        dock.uncover(5);
+        assert_eq!(dock.current.get_untracked(), Some(5), "in the group in use it is the one in use");
+    }
+
+    #[test]
+    fn a_tab_that_closed_meanwhile_does_not_come_back() {
+        let dock = Dock::new(Scope::new(), RULES);
+        let main = dock.layout.with_untracked(|layout| layout.in_use().key);
+        dock.add(1, Target::In(main, 0), true);
+        dock.add(2, Target::In(main, 1), true);
+        dock.remove(&[2]);
+        for to in [Target::In(main, 0), Target::Beside(main, Side::Right), Target::Around(Side::Below)] {
+            dock.put(2, to);
+            assert_eq!(dock.layout.with_untracked(Layout::tabs), [1]);
+        }
     }
 }
