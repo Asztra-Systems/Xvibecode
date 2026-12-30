@@ -1,5 +1,6 @@
 //! From the first line of a program to its window.
 
+use floem::kurbo::Rect;
 use floem::window::WindowConfig;
 use floem::{Application, IntoView, Window};
 
@@ -48,4 +49,13 @@ pub fn run<V: IntoView + 'static>(begun: Begun, config: WindowConfig, view: impl
         return Application::new().open_window(view, config.transparent(true)).run();
     }
     Application::new().open_window(view, config).run();
+}
+
+/// Where a window has to be to cover this screen.
+///
+/// A driver for OpenGL can give a window that is exactly as large as its screen a way of its own to the monitor, and
+/// then goes on showing the picture from before it grew. So this one is a little larger, by a line below the screen.
+pub fn covering(screen: Rect) -> Rect {
+    let line = if cfg!(windows) { 1.0 } else { 0.0 };
+    Rect::new(screen.x0, screen.y0, screen.x1, screen.y1 + line)
 }
