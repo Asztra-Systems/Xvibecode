@@ -15,6 +15,7 @@ mod files;
 mod find;
 mod frame;
 mod git;
+mod held;
 mod keys;
 mod layout;
 mod prefs;

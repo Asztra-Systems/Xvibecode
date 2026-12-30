@@ -24,6 +24,7 @@ use crate::drag::{Drag, Visitors};
 use crate::editor::OpenFile;
 use crate::explorer::Tree;
 use crate::frame::Menu;
+use crate::held::Held;
 use crate::layout::{Group, Key, Layout, Places, Side, Target};
 use crate::prefs::{Prefs, Workspace};
 use crate::quick::Quick;
@@ -193,6 +194,8 @@ pub struct App {
     /// The tab that is in use, and the file that was in use last and can be seen.
     pub current: Memo<Option<Id>>,
     active: Memo<Option<Id>>,
+    pub held: RwSignal<Option<Held>>,
+    /// Files that are held.
     pub drag: RwSignal<Option<Drag>>,
     /// What another program holds over this window, as far as it is known yet.
     pub visitors: RwSignal<Visitors>,
@@ -252,6 +255,7 @@ impl App {
             places: Memo::new(move |_| layout.with(|layout| layout.places(area.get()))),
             current: Memo::new(move |_| layout.with(|layout| layout.in_use().front)),
             active: Memo::new(active),
+            held: RwSignal::new(None),
             drag: RwSignal::new(None),
             visitors: RwSignal::new(Visitors::Unknown),
             rows: RwSignal::new(HashMap::new()),

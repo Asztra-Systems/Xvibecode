@@ -25,7 +25,7 @@ use crate::frame::Menu;
 use crate::layout::{Key as Part, Side, Target};
 use crate::terminal::{State, Terminal};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, row_button, semibold, shortened};
-use crate::{arrange, diff, explorer, find, frame, keys, quick, screen, search, source};
+use crate::{arrange, diff, explorer, find, frame, held, keys, quick, screen, search, source};
 
 /// How wide the explorer is at first, at least and at most.
 const EXPLORER: (f64, f64, f64) = (228.0, 180.0, 420.0);
@@ -52,7 +52,7 @@ pub fn view(app: App) -> impl IntoView {
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(theme::GAP));
     let whole = Stack::vertical()
         .children((frame::title_bar(app), panes, arrange::jobs_view(app), notice_bar(app), frame::status(app)))
-        .children((dragged(app), quick::view(app), frame::menu(app), question(app), landing(app)))
+        .children((held::view(app), dragged(app), quick::view(app), frame::menu(app), question(app), landing(app)))
         .children(frame::edges(app));
     let id = whole.view_id();
     whole
@@ -118,9 +118,9 @@ pub fn view(app: App) -> impl IntoView {
             }
         })
         .on_event_cont(listener::WindowLostFocus, move |_, _| {
+            app.cancel_held();
             // Files from another program come while that one is in use.
-            if app.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| !matches!(drag.held, Held::Visitors(_))))
-            {
+            if app.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| matches!(drag.held, Held::Files(_)))) {
                 app.cancel_drag();
             }
         })
@@ -143,9 +143,9 @@ fn keys_down(key: &KeyboardEvent, is_down: bool) -> Modifiers {
 /// The keys that work wherever the keyboard is. Whether this was one.
 fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
     let (control, shift) = (Modifiers::CONTROL, Modifiers::SHIFT);
-    if app.drag.with_untracked(Option::is_some) {
+    if app.held_tab().is_some() || app.drag.with_untracked(Option::is_some) {
         // No other key means anything while something is held.
-        if pressed.key == Key::Named(NamedKey::Escape) {
+        if pressed.key == Key::Named(NamedKey::Escape) && !app.cancel_held() {
             app.cancel_drag();
         }
         app.drag_with(keys_down(pressed, true));
@@ -241,7 +241,7 @@ fn work(app: App) -> impl IntoView {
     .style(|s| s.height_full().flex_grow(1.0).flex_basis(0.0).min_width(0.0))
 }
 
-fn at(place: Rect) -> floem::style::Style {
+pub fn at(place: Rect) -> floem::style::Style {
     floem::style::Style::new()
         .absolute()
         .inset_left(place.x0)
@@ -330,76 +330,42 @@ fn divider(app: App, key: Part) -> impl IntoView {
     })
 }
 
-/// What is held, and where it would go.
+/// Files that are held, and where they would go.
 fn dragged(app: App) -> impl IntoView {
     let held = Memo::new(move |_| app.drag.with(|drag| drag.as_ref().map(|drag| drag.held.clone())));
     let aim = Memo::new(move |_| app.drag.with(|drag| drag.as_ref().and_then(|drag| drag.aim.clone())));
-    let mark = Empty::new().style(move |s| {
-        let Some(Aim { to, place }) = aim.get() else { return s.hide() };
-        let (c, s) = (app.colors(), s.apply(at(place)));
-        if matches!(to, To::Work(Target::In(_, index)) if index != usize::MAX) {
-            return s.background(c.accent_line).border_radius(1.0);
-        }
-        let round = if matches!(to, To::Folder(..)) { 7.0 } else { 12.0 };
-        s.background(c.accent_line.with_alpha(0.16))
-            .border(2.0)
-            .border_color(c.accent_line.with_alpha(0.75))
-            .border_radius(round)
+    let mark = Empty::new().style(move |s| match aim.get() {
+        Some(Aim { to: To::Folder(..), place }) => s.apply(held::mark(place)).border_radius(7.0),
+        Some(Aim { place, .. }) => s.apply(held::mark(place)),
+        None => s.hide(),
     });
-    let name = move |held: Held| {
-        let (sign, name) = match &held {
-            Held::Tab(id) => {
-                let open = app.tab(*id)?;
-                let name = match &open {
-                    Open::File(file) => disk::name(&file.path.get_untracked()),
-                    Open::Terminal(terminal) => terminal.title.get_untracked(),
-                    Open::Diff(diff) => Effect::untrack(|| diff.file_name()),
-                };
-                (sign(app, &open), name)
-            }
-            Held::Files(paths) | Held::Visitors(paths) => {
-                let name = drag::name_of(paths);
-                let is_file = paths.len() == 1
-                    && app
-                        .tree
-                        .entry(&paths[0])
-                        .map_or(paths[0].extension().is_some(), |entry| entry.kind == Kind::File);
-                let of_file = name.clone();
-                let sign = match is_file {
-                    true => theme::file_icon(app, move || of_file.clone()).into_any(),
-                    false => icon(app, || icons::FOLDER, 16.0, |c| c.muted).into_any(),
-                };
-                (sign, name)
-            }
+    let label = move |held: Held| {
+        let (Held::Files(paths) | Held::Visitors(paths)) = &held;
+        let name = drag::name_of(paths);
+        let is_file = paths.len() == 1
+            && app.tree.entry(&paths[0]).map_or(paths[0].extension().is_some(), |entry| entry.kind == Kind::File);
+        let of_file = name.clone();
+        let sign = match is_file {
+            true => theme::file_icon(app, move || of_file.clone()).into_any(),
+            false => icon(app, || icons::FOLDER, 16.0, |c| c.muted).into_any(),
         };
-        let wide = if matches!(held, Held::Tab(_)) { 200.0 } else { 420.0 };
         // Windows draws a sign of its own right below the pointer.
         let below = if matches!(held, Held::Visitors(_)) { 40.0 } else { 14.0 };
-        let label = Label::new(name).style(|s| s.apply(semibold()).apply(shortened()).max_width(200.0));
+        let name = Label::new(name).style(|s| s.apply(semibold()).apply(shortened()).max_width(200.0));
         let says =
             Memo::new(move |_| app.drag.with(|drag| drag.as_ref().map(|drag| app.drag_says(drag)).unwrap_or_default()));
         let what = Label::new(move || says.get()).style(move |s| {
             s.apply(shortened()).color(app.colors().muted).apply_if(says.with(String::is_empty), |s| s.hide())
         });
-        Some(Stack::horizontal().children((sign, label, what)).style(move |s| {
+        Stack::horizontal().children((sign, name, what)).style(move |s| {
             let at = app.drag.with(|drag| drag.as_ref().map_or(Point::ZERO, |drag| drag.at));
-            // Beside the pointer, and all of it in the window.
-            let window = app.window_size();
-            s.apply(theme::raised())
-                .absolute()
-                .inset_left((at.x + 12.0).min(window.width - wide).max(0.0))
-                .inset_top((at.y + below).min(window.height - 32.0).max(0.0))
-                .max_width(wide)
-                .height(30.0)
-                .gap(8.0)
-                .padding_horiz(10.0)
-                .items_center()
-        }))
+            s.apply(held::label(at, below, 420.0, app.window_size()))
+        })
     };
-    let name = Stack::new()
-        .children(move || held.get().and_then(name).into_iter().collect::<Vec<_>>())
+    let label = Stack::new()
+        .children(move || held.get().map(label).into_iter().collect::<Vec<_>>())
         .style(|s| s.absolute().inset(0.0));
-    Stack::new().children((mark, name)).style(move |s| {
+    Stack::new().children((mark, label)).style(move |s| {
         s.absolute().inset(0.0).z_index(4).pointer_events_none().apply_if(held.get().is_none(), |s| s.hide())
     })
 }
@@ -542,6 +508,17 @@ fn hint(app: App, file: &OpenFile) -> String {
     at.map(|at| disk::hints(&paths).swap_remove(at)).unwrap_or_default()
 }
 
+/// The icon and the name of a tab that is held.
+pub fn face(app: App, id: Id) -> Option<(Box<dyn View>, String)> {
+    let open = app.tab(id)?;
+    let name = match &open {
+        Open::File(file) => disk::name(&file.path.get_untracked()),
+        Open::Terminal(terminal) => terminal.title.get_untracked(),
+        Open::Diff(diff) => Effect::untrack(|| diff.file_name()),
+    };
+    Some((sign(app, &open), name))
+}
+
 /// The icon of what is in a tab.
 fn sign(app: App, open: &Open) -> Box<dyn View> {
     match open {
@@ -636,6 +613,12 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
     let is_no_click = Rc::new(Cell::new(false));
     let (pressed, pulled) = (is_no_click.clone(), is_no_click.clone());
     let in_window = move |at: Point| view.visual_rect_no_clip().origin() + at.to_vec2();
+    let let_go = move || {
+        // The window can be gone by then.
+        if app.held.try_get_untracked().flatten().is_some_and(|held| held.tab == id) {
+            app.cancel_held();
+        }
+    };
     let tab = tab
         // Also what Enter does on the name. Floem sends one too after a tab was pulled, and
         // for the middle button.
@@ -649,16 +632,19 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
         })
         .on_event_cont(listener::DragStart, move |_, drag| {
             pulled.set(true);
-            app.drag_to(Held::Tab(id), in_window(drag.current_state.logical_point()), Modifiers::empty());
+            app.hold(id, in_window(drag.current_state.logical_point()));
         })
         .on_event_cont(listener::DragMove, move |_, drag| {
             // It can have been cancelled since.
-            if app.drag.with_untracked(Option::is_some) {
-                app.drag_to(Held::Tab(id), in_window(drag.current_state.logical_point()), Modifiers::empty());
+            if app.held_tab() == Some(id) {
+                app.hold(id, in_window(drag.current_state.logical_point()));
             }
         })
-        .on_event_cont(listener::DragEnd, move |_, _| app.drop_held())
-        .on_event_cont(listener::DragCancel, move |_, _| app.cancel_drag())
+        .on_event_cont(listener::DragEnd, move |_, _| app.drop_tab())
+        .on_event_cont(listener::DragCancel, move |_, _| let_go())
+        // The button can be down while something else takes the pointer, or while the tab goes.
+        .on_event_cont(listener::LostPointerCapture, move |_, _| let_go())
+        .on_cleanup(let_go)
         .on_event_cont(listener::PointerDown, move |cx, press| match press.button {
             Some(PointerButton::Primary) => {
                 pressed.set(false);

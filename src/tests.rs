@@ -26,7 +26,6 @@ use tempfile::TempDir;
 
 use crate::app::{App, Closing, Question, Root, Shown};
 use crate::disk::{self, Trouble};
-use crate::drag::{Aim, To};
 use crate::editor::OpenFile;
 use crate::layout::{Layout, Side, Target};
 use crate::prefs::Prefs;
@@ -1517,17 +1516,18 @@ fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
     let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
     let layout = |test: &Test| test.app.layout.get_untracked();
     let before = layout(&test);
-    let aim = |test: &Test| test.app.drag.get_untracked().and_then(|drag| drag.aim);
     // Escape, and nothing that is typed before it arrives anywhere.
-    test.pull(left.id, test.side(right.id, Side::Right));
-    assert!(matches!(aim(&test), Some(Aim { to: To::Work(Target::Beside(_, Side::Right)), .. })));
+    let side = test.side(right.id, Side::Right);
+    test.pull(left.id, side);
+    assert_eq!(test.app.held_tab(), Some(left.id));
+    assert!(matches!(test.app.aim(Some(left.id), side), Some((Target::Beside(_, Side::Right), _))));
     test.write("x");
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
-    assert!(test.app.drag.get_untracked().is_none());
+    assert_eq!(test.app.held_tab(), None);
     let end = test.side(right.id, Side::Left);
     test.window.pointer_move(end.x, end.y);
     test.settle();
-    assert!(test.app.drag.get_untracked().is_none(), "it does not come back");
+    assert_eq!(test.app.held_tab(), None, "it does not come back");
     test.window.pointer_up(end.x, end.y);
     test.settle();
     assert_eq!(layout(&test), before);
@@ -1536,7 +1536,7 @@ fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
     // Outside of the groups.
     for outside in [Point::new(100.0, 300.0), Point::new(500.0, 20.0), Point::new(-50.0, 900.0)] {
         test.pull(left.id, outside);
-        assert_eq!(aim(&test), None);
+        assert_eq!(test.app.aim(Some(left.id), outside), None);
         test.window.pointer_up(outside.x, outside.y);
         test.settle();
         assert_eq!(layout(&test), before);
@@ -1552,11 +1552,39 @@ fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
     test.pull(left.id, test.side(right.id, Side::Right));
     test.window.dispatch_event(Event::Window(WindowEvent::FocusLost));
     test.settle();
-    assert!(test.app.drag.get_untracked().is_none());
+    assert_eq!(test.app.held_tab(), None);
     test.window.pointer_up(10.0, 10.0);
     test.settle();
     test.write("2");
     assert_eq!((layout(&test), text(&right).starts_with("12//")), (before, true));
+}
+
+#[test]
+fn a_tab_that_can_be_held_no_longer_is_let_go_of() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
+    let side = test.side(right.id, Side::Right);
+    test.pull(left.id, side);
+    let row = test.app.rows.with_untracked(|rows| rows[&test.group(left.id)]);
+    row.children()[0].release_pointer_capture(PointerId::PRIMARY);
+    test.settle();
+    test.window.pointer_move(side.x + 1.0, side.y);
+    assert_eq!(test.app.held_tab(), None, "something else has the pointer");
+    test.window.pointer_up(side.x, side.y);
+    test.settle();
+    test.write("1");
+    assert_eq!((test.group(left.id), text(&right).starts_with("1//")), (test.group(right.id), true));
+
+    test.pull(left.id, side);
+    test.app.close(Closing::Tab(left.id));
+    test.settle();
+    assert_eq!(test.app.held_tab(), None, "it is closed");
+    test.write("2");
+    assert!(text(&right).starts_with("12//"));
+    test.window.pointer_up(side.x, side.y);
+    test.settle();
+    assert_eq!(test.above(), [right.id]);
 }
 
 #[test]
@@ -1567,7 +1595,7 @@ fn a_press_that_shakes_is_no_drag() {
     let name = test.name_of(left.id);
     test.window.pointer_down(name.x, name.y);
     test.window.pointer_move(name.x + 3.0, name.y + 3.0);
-    assert!(test.app.drag.get_untracked().is_none());
+    assert_eq!(test.app.held_tab(), None);
     test.window.pointer_up(name.x + 3.0, name.y + 3.0);
     test.settle();
     assert_eq!((test.app.current.get_untracked(), test.above()), (Some(left.id), vec![left.id, right.id]));
@@ -1579,7 +1607,7 @@ fn a_press_that_shakes_is_no_drag() {
     for step in 1..=5 {
         test.window.pointer_move(close.x + 60.0 * f64::from(step), close.y + 40.0 * f64::from(step));
     }
-    assert!(test.app.drag.get_untracked().is_none());
+    assert_eq!(test.app.held_tab(), None);
     test.window.pointer_up(close.x + 300.0, close.y + 200.0);
     test.settle();
     assert_eq!(test.above(), [left.id, right.id]);
