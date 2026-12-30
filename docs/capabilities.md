@@ -293,12 +293,11 @@ The first search over files that were made a moment before took about 25 s with 
 
 - All groups are in one window. A tab cannot be dragged out of it or into another one.
 - A file has one tab. The same file cannot be shown twice.
-- Groups are resized with the mouse only. They keep at least 180 × 120, less if the window is too small for that.
+- Groups keep at least 180 × 120, less if the window is too small for that. The grip between two files or terminals above each other can only be dragged: the **Tab** key writes in both, so it does not get there.
 - Only the last workspace is remembered. Unsaved text, the size of the window, the cursor and scroll positions are not part of it.
 - If the driver resets while Xvibecode runs, the window can end, and what is not saved is lost. This was not tried.
 - The window is drawn with OpenGL. If your driver shows something wrong, set the variable `WGPU_BACKEND` to `vulkan` before you start Xvibecode. It then takes about 200 MB more.
 - Pointing at the maximize button does not offer the Windows 11 snap layouts, and a right click on the title bar opens no menu. Dragging to the top and **Windows+Left** do work.
-- The explorer is resized with the mouse only.
 - **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs.
 - Icons go by the name only, and cannot be changed. For an ending that several programs use, one was chosen. Folders have the same icon.
 - The interface is set in eXposition Sans, which has the letters of most European languages in Latin script. Others, such as Greek and Cyrillic, come from the fonts of Windows.

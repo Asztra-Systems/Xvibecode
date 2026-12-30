@@ -1298,6 +1298,57 @@ fn a_change_of_colors_leaves_work_and_shells_alone() {
     assert_eq!(text(&file), "// left\nfn main() {}\n");
 }
 
+#[test]
+fn a_grip_moves_with_the_arrow_keys_and_a_press_leaves_the_keyboard_alone() {
+    let mut test = Test::new();
+    let left = test.file("left/app", "src/main.rs");
+    let below = test.file("left/app", "notes é ✓.txt");
+    let right = test.file("right/app", "src/main.rs");
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.app.move_across(below.id);
+    test.settle();
+    // Each is before the group of a tab, and a press is seldom quite in its middle.
+    let (beside, above) = (Vec2::new(-2.0, 60.0), Vec2::new(60.0, -2.0));
+    let (across, down) = ((NamedKey::ArrowRight, NamedKey::ArrowLeft), (NamedKey::ArrowDown, NamedKey::ArrowUp));
+    for (name, tab, press, (on, back), step) in [
+        ("beside the explorer", left.id, beside, across, Vec2::new(16.0, 0.0)),
+        ("between two groups", right.id, beside, across, Vec2::new(16.0, 0.0)),
+        ("above the bottom", below.id, above, down, Vec2::new(0.0, 16.0)),
+    ] {
+        let place = test.place(tab);
+        let at = place.origin() + press;
+        let grip = test.window.element_id_at(at.x, at.y).unwrap();
+        test.app.show(right.id);
+        test.settle();
+        test.window.click(at.x, at.y);
+        test.settle();
+        assert_eq!(test.place(tab), place, "{name}, after a press");
+        test.write("x");
+        assert!(text(&right).starts_with('x'), "{name}: the file has the keyboard");
+        test.control("z");
+
+        // From the explorer the Tab key gets to it backwards, as it writes in the file that comes
+        // next. The one above the bottom is between two files.
+        if tab == below.id {
+            grip.owning_id().request_focus()
+        } else {
+            test.app.tree.focus()
+        }
+        test.settle();
+        for _ in 0..40 {
+            if !test.window.is_focused(grip) {
+                test.window.key_press(Key::Named(NamedKey::Tab), Code::Tab, Modifiers::SHIFT);
+                test.settle();
+            }
+        }
+        assert!(test.window.is_focused(grip), "{name}: it has the keyboard");
+        test.key(Key::Named(on), Modifiers::default());
+        assert_eq!(test.place(tab).origin(), place.origin() + step, "{name}");
+        test.key(Key::Named(back), Modifiers::default());
+        assert_eq!(test.place(tab), place, "{name}");
+    }
+}
+
 /// This view and all that are in it.
 fn views(view: ViewId) -> usize {
     1 + view.children().into_iter().map(views).sum::<usize>()

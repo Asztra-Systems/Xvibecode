@@ -12,10 +12,10 @@ use floem::accesskit::Role;
 use floem::event::{DragConfig, EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{Point, Rect};
 use floem::prelude::*;
-use floem::style::{CursorStyle, FocusScope};
+use floem::style::FocusScope;
 use floem::text::FontWeight;
 use floem::ui_events::pointer::PointerButton;
-use xvc_core::{PULL, scoped};
+use xvc_core::{PULL, grip, scoped};
 
 use crate::app::{App, Ask, Choice, Closing, Id, Launch, Question, Shown, Tab as Open};
 use crate::disk::{self, Kind, Trouble};
@@ -45,7 +45,7 @@ pub fn view(app: App) -> impl IntoView {
             .apply_if(!shows_folders(), |s| s.hide())
     });
     let drag = move |at: Point| width.set((at.x - 1.5 * theme::GAP).clamp(EXPLORER.1, EXPLORER.2));
-    let grip = grip(app, true, drag).style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
+    let grip = grip(true, "Resize the explorer", drag).style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
     let panes = Stack::horizontal()
         .children((sidebar, grip, work(app)))
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(theme::GAP));
@@ -323,7 +323,7 @@ fn divider(app: App, key: Part) -> impl IntoView {
         let to = to - work.visual_rect_no_clip().origin().to_vec2();
         app.layout.update(|layout| layout.resize(&divider, to));
     };
-    grip(app, is_row, drag).style(move |s| match place.get() {
+    grip(is_row, "Resize the groups", drag).style(move |s| match place.get() {
         Some(divider) => s.apply(at(divider.place)),
         None => s.hide(),
     })
@@ -416,44 +416,6 @@ fn landing(app: App) -> impl IntoView {
             }
         })
         .style(move |s| s.absolute().inset(0.0).z_index(20).apply_if(!is_over.get(), |s| s.hide()))
-}
-
-/// The gap between two panes, which are beside each other in a row. All of it can be
-/// dragged, and `drag` is told where in the window it was brought.
-fn grip(app: App, is_row: bool, drag: impl Fn(Point) + 'static) -> impl IntoView {
-    let (dragging, hovered) = (RwSignal::new(false), RwSignal::new(false));
-    let mark = Empty::new().style(move |s| {
-        let c = app.colors();
-        let is_held = dragging.get() || hovered.get();
-        let (thick, long) = if is_held { (4.0, 44.0) } else { (3.0, 28.0) };
-        let s = if is_row { s.size(thick, long) } else { s.size(long, thick) };
-        s.border_radius(thick / 2.0).background(if is_held { c.accent_line } else { c.strong_border.with_alpha(0.6) })
-    });
-    let grip = Stack::new();
-    let id = grip.view_id();
-    grip.children(mark)
-        .on_event_stop(listener::PointerDown, move |cx, press| {
-            if let Some(pointer) = press.pointer.pointer_id {
-                cx.request_pointer_capture(pointer);
-                dragging.set(true);
-            }
-        })
-        .on_event_stop(listener::PointerMove, move |_, moved| {
-            if dragging.get_untracked() {
-                drag(id.visual_rect_no_clip().origin() + moved.current.logical_point().to_vec2());
-            }
-        })
-        .on_event_stop(listener::PointerUp, move |_, _| dragging.set(false))
-        .on_event_cont(listener::PointerEnter, move |_, _| hovered.set(true))
-        .on_event_cont(listener::PointerLeave, move |_, _| hovered.set(false))
-        .style(move |s| {
-            let s = s.flex_shrink(0.0).items_center().justify_center();
-            if is_row {
-                s.width(theme::GAP).height_full().cursor(CursorStyle::ColResize)
-            } else {
-                s.height(theme::GAP).width_full().cursor(CursorStyle::RowResize)
-            }
-        })
 }
 
 /// A row of tabs, and what can be done with the terminal in front.
