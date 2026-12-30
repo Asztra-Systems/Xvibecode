@@ -6,7 +6,7 @@ use floem::ViewId;
 use floem::accessibility::tree_update;
 use floem::event::{Event, WindowEvent};
 use floem::headless::HeadlessHarness;
-use floem::kurbo::Vec2;
+use floem::kurbo::{Shape, Vec2};
 use floem::paint::PaintEntry;
 use floem::peniko::Brush;
 use floem::ui_events::keyboard::{self, Code};
@@ -48,6 +48,11 @@ struct Labels {
     keyboard: RwSignal<Option<ViewId>>,
     returned: RwSignal<usize>,
     standing_out: RwSignal<Option<GroupKey>>,
+    /// What was in front as a tab was about to be dropped.
+    left: RwSignal<Vec<(Key, Vec<Key>)>>,
+    /// It reads this for all that it is asked and told, and counts how often that is.
+    mood: RwSignal<usize>,
+    heard: RwSignal<usize>,
 }
 
 impl Labels {
@@ -59,7 +64,15 @@ impl Labels {
             keyboard: RwSignal::new(None),
             returned: RwSignal::new(0),
             standing_out: RwSignal::new(None),
+            left: RwSignal::new(Vec::new()),
+            mood: RwSignal::new(0),
+            heard: RwSignal::new(0),
         }
+    }
+
+    fn hear(self) {
+        self.mood.get();
+        self.heard.update(|count| *count += 1);
     }
 
     fn body_of(self, tab: Key) -> Body {
@@ -73,10 +86,12 @@ impl TabHost for Labels {
     }
 
     fn face(self, tab: Key) -> Face {
+        self.hear();
         plain(tab, memo(|| true))
     }
 
     fn body(self, tab: Key, is_shown: Memo<bool>) -> AnyView {
+        self.hear();
         let clicks = RwSignal::new(0);
         let label = Label::new(move || format!("{} clicks", clicks.get()));
         let view = label.view_id();
@@ -89,10 +104,12 @@ impl TabHost for Labels {
     }
 
     fn bar(self, _: GroupKey) -> Option<AnyView> {
+        self.hear();
         None
     }
 
     fn nothing(self) -> AnyView {
+        self.hear();
         Label::new("Nothing is open").into_any()
     }
 
@@ -101,15 +118,23 @@ impl TabHost for Labels {
     }
 
     fn choose(self, tab: Key) {
+        self.hear();
         self.dock.show(tab);
         self.focus(tab);
     }
 
+    fn leave_for(self, tab: Key) {
+        self.hear();
+        self.left.update(|left| left.push((tab, self.dock.layout.with(Layout::in_front))));
+    }
+
     fn focus(self, tab: Key) {
+        self.hear();
         Timer::next_frame(move || self.body_of(tab).view.request_focus());
     }
 
     fn return_keyboard(self) {
+        self.hear();
         self.returned.update(|count| *count += 1);
         if let Some(view) = self.keyboard.get_untracked() {
             view.request_focus();
@@ -117,14 +142,17 @@ impl TabHost for Labels {
     }
 
     fn came_up(self, tab: Key) {
+        self.hear();
         self.came_up.update(|tabs| tabs.push(tab));
     }
 
     fn close(self, tab: Key) {
+        self.hear();
         self.dock.remove(&[tab]);
     }
 
     fn menu(self, _: Point, tab: Key) {
+        self.hear();
         self.dock.put(tab, Target::Around(Side::Below));
     }
 }
@@ -444,6 +472,26 @@ fn what_was_written_down_comes_back_without_what_is_gone() {
 }
 
 #[test]
+fn what_is_read_over_something_else_has_views_of_its_own() {
+    let mut test = Test::new(RULES, &[], Labels::new);
+    let known = |name: &str| name.parse().ok();
+    assert!(test.dock().read("row 0.5\ntabs 1 0 used\n1\ntabs 1 0\n2\n", known));
+    test.settle();
+    let (view, group) = (test.host.body_of(1).view, test.group(1));
+    assert!(test.dock().read("column 0.5\ntabs 1 0 used\n1\ntabs 1 0\n2\n", known));
+    test.settle();
+    assert!(test.group(1) != group && test.host.body_of(1).view == view && view.is_valid());
+    // The divider between them is one between rows now.
+    let divider = test.dock().work.get_untracked().unwrap().children()[2].children()[0];
+    divider.request_focus();
+    test.settle();
+    let before = test.place(1).y1;
+    test.window.key_press(keyboard::Key::Named(NamedKey::ArrowDown), Code::Unidentified, Modifiers::empty());
+    test.settle();
+    assert_eq!(test.place(1).y1, before + 16.0);
+}
+
+#[test]
 fn whatever_ends_the_hold_of_a_tab_gives_the_keyboard_back() {
     let mut test = Test::new(RULES, &[1, 2], Labels::new);
     test.click(test.side(2, None));
@@ -469,6 +517,130 @@ fn whatever_ends_the_hold_of_a_tab_gives_the_keyboard_back() {
         assert!(test.window.is_focused(keyboard), "{count}");
         assert_eq!(test.layout(), before, "{count}");
     }
+}
+
+#[test]
+fn whatever_ends_the_hold_of_a_divider_gives_the_keyboard_back() {
+    let mut test = Test::new(RULES, &[1, 2], Labels::new);
+    test.dock().put(2, Target::Beside(test.group(1), Side::Right));
+    test.settle();
+    test.click(test.side(1, None));
+    let keyboard = test.host.body_of(1).view;
+    let ends: [fn(&mut Test<Labels>); 2] = [
+        |test| _ = test.window.dispatch_event(Event::Window(WindowEvent::FocusLost)),
+        // It goes with one of the groups beside it.
+        |test| test.dock().remove(&[2]),
+    ];
+    for (count, end) in ends.iter().enumerate() {
+        let at = test.dock().places.get_untracked().dividers[0].place.center();
+        test.window.pointer_down(at.x, at.y);
+        test.settle();
+        assert!(!test.window.is_focused(keyboard), "{count}");
+        end(&mut test);
+        test.settle();
+        let layout = test.layout();
+        test.window.pointer_move(at.x - 50.0, at.y);
+        test.drop(at - Vec2::new(50.0, 0.0));
+        assert_eq!(test.layout(), layout, "{count}: it does not go on");
+        assert_eq!(test.host.returned.get_untracked(), count + 1);
+        assert!(test.window.is_focused(keyboard), "{count}");
+    }
+}
+
+#[test]
+fn a_program_knows_what_is_in_front_before_a_tab_is_dropped() {
+    let mut test = Test::new(RULES, &[1, 2, 3], Labels::new);
+    test.dock().put(3, Target::Beside(test.group(1), Side::Right));
+    test.settle();
+    let at = test.side(3, None);
+    test.pull(1, at);
+    assert_eq!(test.host.left.get_untracked(), []);
+    test.drop(at);
+    assert_eq!((test.host.left.get_untracked(), test.layout().in_front()), (vec![(1, vec![2, 3])], vec![2, 1]));
+    // One that stays where it is leaves nothing.
+    test.pull(2, at);
+    test.dock().cancel();
+    test.drop(at);
+    test.pull(2, Point::new(-20.0, 300.0));
+    test.drop(Point::new(-20.0, 300.0));
+    assert_eq!(test.host.left.get_untracked().len(), 1);
+}
+
+#[test]
+fn what_a_program_reads_when_it_is_asked_or_told_something_is_not_followed() {
+    let mut test = Test::new(RULES, &[1, 2, 3], Labels::new);
+    /// Nothing is heard, and nothing in the window has to be done, when that changes.
+    #[track_caller]
+    fn is_left_alone(test: &mut Test<Labels>) {
+        // What has begun ends first, such as a tab that comes into view.
+        test.window.advance_clock(Duration::from_secs(1));
+        test.settle();
+        let heard = test.host.heard.get_untracked();
+        test.window.counts();
+        test.host.mood.update(|mood| *mood += 1);
+        test.settle();
+        assert_eq!((test.host.heard.get_untracked(), test.window.counts().effect_runs), (heard, 0));
+    }
+    is_left_alone(&mut test);
+    // A click, a menu and the button that closes one. The one behind it comes up.
+    test.click(test.name(1));
+    let name = test.name(2);
+    test.window.secondary_click(name.x, name.y);
+    test.settle();
+    test.click(test.close_button(1));
+    assert_eq!((test.layout().tabs(), test.host.came_up.get_untracked()), (vec![3, 2], vec![1, 2, 3]));
+    is_left_alone(&mut test);
+    // A tab that is held, let go of and dropped.
+    let at = test.side(2, None);
+    test.pull(3, at);
+    is_left_alone(&mut test);
+    test.dock().cancel();
+    test.drop(at);
+    assert_eq!(test.host.returned.get_untracked(), 1);
+    is_left_alone(&mut test);
+    test.pull(3, at);
+    test.drop(at);
+    assert_eq!(test.host.left.get_untracked().len(), 1);
+    is_left_alone(&mut test);
+    test.dock().remove(&[2, 3]);
+    test.settle();
+    assert!(test.says(Role::Label).contains(&"Nothing is open".into()));
+    is_left_alone(&mut test);
+}
+
+#[test]
+fn a_tab_that_is_held_is_seen_at_the_pointer_and_where_it_would_go() {
+    let mut test = Test::new(RULES, &[1, 2], Labels::new);
+    let at = test.side(2, Some(Side::Left));
+    // The words that are drawn right below the pointer, and what is marked.
+    let drawn = |test: &mut Test<Labels>| {
+        let (near, mark) = (Rect::from_origin_size(at, (120.0, 50.0)), palette().accent_line.with_alpha(0.16));
+        let (nodes, all) = (tree_update(test.window.root_id()).nodes, test.window.paint_record());
+        let (mut words, mut marks) = (Vec::new(), Vec::new());
+        for entry in all.entries() {
+            match entry {
+                PaintEntry::Glyphs { view: Some(view), glyphs, .. }
+                    if glyphs.iter().all(|glyph| near.contains(glyph.baseline)) =>
+                {
+                    let node = nodes.iter().find(|(id, _)| *id == view.accesskit_id());
+                    words.extend(node.and_then(|(_, node)| node.value()).map(String::from));
+                }
+                PaintEntry::Fill { path, brush: Brush::Solid(color), .. } if *color == mark => {
+                    marks.push(path.bounding_box().round());
+                }
+                _ => {}
+            }
+        }
+        (words, marks)
+    };
+    assert_eq!(drawn(&mut test), (vec![], vec![]));
+    test.pull(1, at);
+    let (target, place) = test.dock().aim(Some(1), at).unwrap();
+    assert_eq!(target, Target::Beside(test.group(2), Side::Left));
+    assert_eq!(drawn(&mut test), (vec!["Label 1".into()], vec![place.round()]));
+    test.dock().cancel();
+    test.settle();
+    assert_eq!(drawn(&mut test), (vec![], vec![]));
 }
 
 #[test]

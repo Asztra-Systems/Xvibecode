@@ -84,10 +84,7 @@ pub fn view(app: App) -> impl IntoView {
             listener::PointerUp,
             EventCallbackConfig { phases: Phases::CAPTURE_AND_TARGET },
             move |cx, _| {
-                let is_covered = app.question.with_untracked(Option::is_some)
-                    || app.menu.with_untracked(Option::is_some)
-                    || app.quick.is_open.get_untracked();
-                if !is_covered && !cx.window_state.is_focus_within(id) {
+                if !cx.window_state.is_focus_within(id) {
                     app.return_keyboard();
                 }
                 EventPropagation::Continue
