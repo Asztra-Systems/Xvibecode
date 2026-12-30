@@ -25,8 +25,11 @@ const CHOICE: &str = "WGPU_BACKEND";
 /// A driver that takes longer than this is not waited for.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Whether OpenGL will do, as soon as that is known. Nothing if somebody else has chosen.
+pub type Answer = Option<Receiver<bool>>;
+
 /// Begin to find out whether OpenGL will do. There is enough else to do until then.
-pub fn look_for_opengl() -> Option<Receiver<bool>> {
+pub fn look_for_opengl() -> Answer {
     if env::var_os(CHOICE).is_some() {
         return None;
     }
@@ -48,8 +51,8 @@ fn opengl_will_do() -> bool {
 /// To be called right before the window asks for the graphics card. Nothing that is started
 /// later inherits the choice.
 #[allow(unsafe_code)]
-pub fn prefer_opengl(answered: Option<Receiver<bool>>) {
-    if answered.is_some_and(|answered| answered.recv_timeout(PATIENCE) == Ok(true)) {
+pub fn prefer_opengl(answer: Answer) {
+    if answer.is_some_and(|answered| answered.recv_timeout(PATIENCE) == Ok(true)) {
         // SAFETY: on Windows other threads may read the environment while it changes.
         unsafe { env::set_var(CHOICE, "gl") };
         // SAFETY: as above.

@@ -15,8 +15,6 @@ mod files;
 mod find;
 mod frame;
 mod git;
-#[cfg(windows)]
-mod graphics;
 mod keys;
 mod layout;
 mod prefs;
@@ -36,13 +34,12 @@ mod window;
 use std::io::Cursor;
 use std::path::PathBuf;
 
-use floem::Application;
 use floem::window::{Icon, RgbaIcon, WindowConfig, WindowsCornerPreference};
+use xvc_core::Graphics;
 
 /// Every argument is a folder to open.
 fn main() {
-    #[cfg(windows)]
-    let opengl = graphics::look_for_opengl();
+    let begun = xvc_core::begin(Graphics::PreferOpenGl);
     let folders: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let prefs = prefs::Prefs::of_this_user();
     theme::register_fonts();
@@ -56,28 +53,17 @@ fn main() {
         .undecorated_shadow(true)
         .windows_config(|windows| windows.corner_preference(WindowsCornerPreference::Round))
         .apply_default_theme(false);
-    // Only until graphics::stop_fills.
-    #[cfg(windows)]
-    {
-        config = config.transparent(true);
-    }
     if let Some(theme) = prefs.theme() {
         config = config.theme_override(theme);
     }
-    let view = move |window| {
-        #[cfg(windows)]
-        graphics::stop_fills(window);
+    xvc_core::run(begun, config, move |window| {
         let app = app::App::new(window, prefs);
         app.start_watching();
         if !folders.is_empty() {
             app.open_folders(folders);
         }
-        let view = window::view(app);
-        #[cfg(windows)]
-        graphics::prefer_opengl(opengl);
-        view
-    };
-    Application::new().open_window(view, config).run();
+        window::view(app)
+    });
 }
 
 /// What the taskbar shows, and the list of windows. The program file has its own.

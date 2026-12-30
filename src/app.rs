@@ -6,16 +6,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 use floem::ViewId;
 use floem::kurbo::{Point, Size};
 use floem::prelude::*;
-use floem::settle::PendingWork;
 use floem::window::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use rfd::FileDialog;
+pub use xvc_core::{background, next_id};
 
 use crate::arrange::Job;
 use crate::diff::Diff;
@@ -37,27 +36,6 @@ use crate::watch::Watch;
 /// Names a root or a file for as long as the window has it. A folder that is
 /// removed and added again gets another one.
 pub type Id = u64;
-
-pub fn next_id() -> Id {
-    static LAST: AtomicU64 = AtomicU64::new(0);
-    LAST.fetch_add(1, Relaxed)
-}
-
-/// Run `work` on a thread of its own and `done` with the result on this one.
-/// If `scope` has ended by then, the result is dropped.
-pub fn background<T: Send + 'static>(
-    scope: Scope,
-    work: impl FnOnce() -> T + Send + 'static,
-    done: impl FnOnce(T) + 'static,
-) {
-    let send = scope.create_sender(done);
-    // A test can wait for this to end.
-    let pending = PendingWork::current().guard("background work");
-    std::thread::spawn(move || {
-        send(work());
-        drop(pending);
-    });
-}
 
 /// A match in a file, as it was when it was found.
 pub struct Place {

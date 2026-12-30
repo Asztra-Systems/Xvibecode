@@ -602,6 +602,17 @@ fn a_window_stays_open_for_files_that_move_behind_its_question() {
     assert!(test.window.is_window_closed());
 }
 
+/// What Windows calls a failure ends the program in the library that draws. The function that keeps it from that comes
+/// from another library, so only the program itself can tell that it is the one that is called.
+#[cfg(windows)]
+#[test]
+#[allow(unsafe_code)]
+fn a_picture_that_is_not_shown_ends_nothing() {
+    use windows_sys::Win32::Graphics::OpenGL::SwapBuffers;
+    // SAFETY: without a window there is nothing to do.
+    assert_eq!(unsafe { SwapBuffers(std::ptr::null_mut()) }, 1);
+}
+
 #[test]
 fn what_was_asked_of_a_closed_folder_is_dropped() {
     let mut test = Test::new();
