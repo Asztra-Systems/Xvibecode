@@ -121,9 +121,10 @@ impl Test {
     }
 
     fn key(&mut self, key: Key, modifiers: Modifiers) {
-        // A button wants to know which key it is.
+        // A button wants to know which key it is, and Floem offers Escape to every view for its code.
         let code = match &key {
             Key::Named(NamedKey::Enter) => Code::Enter,
+            Key::Named(NamedKey::Escape) => Code::Escape,
             Key::Character(space) if space == " " => Code::Space,
             _ => Code::Unidentified,
         };
@@ -975,18 +976,18 @@ fn a_menu_is_used_from_the_keyboard_and_gives_it_back() {
     assert!(is_open(&test), "the name in the title bar opens the folders");
     test.write("x");
     assert!(!unsaved(&file), "what is typed at the menu stays out of the file");
-    // A press between its rows and its edge chooses nothing, and leaves it the keyboard.
-    test.window.click(60.0, 45.0);
-    test.settle();
-    assert!(is_open(&test));
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
     assert!(!is_open(&test));
     test.write("x");
     assert!(unsaved(&file));
 
-    // The second folder: Enter goes to it in the tree.
-    test.window.click(70.0, 23.0);
-    test.settle();
+    // The second folder: Enter goes to it in the tree. A press between the rows of the menu and
+    // its edge chooses nothing, and leaves it the keyboard.
+    for (x, y) in [(70.0, 23.0), (60.0, 45.0)] {
+        test.window.click(x, y);
+        test.settle();
+        assert!(is_open(&test));
+    }
     test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
     test.key(Key::Named(NamedKey::Enter), Modifiers::default());
     assert!(!is_open(&test));
