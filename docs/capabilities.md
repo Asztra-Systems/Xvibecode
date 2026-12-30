@@ -167,6 +167,8 @@ Windows checks a program file that it has not seen before. The first key was the
 
 At rest, no other program is started, and the processor is used for less than 1 ms in a second. While the cursor blinks with four files open, it is 6 ms, against 15 ms before, as only the cursor that has the keyboard blinks now. A start without folders reads 0.2 MB from disk, against 13 MB before. A closed folder with 20,000 files below it adds nothing to that.
 
+**On another computer, and since the foundation is shared with eXposition.** On December 30, 2026, the version of the table above and the one with the shared crates were started three times each in turns, on a desktop with an AMD Ryzen 7 9800X3D and an NVIDIA RTX 5070 Ti that drives the display. They take the same: the first key was answered after 435 and 439 ms, the working set at rest was 99 and 100 MB, and private memory 124 MB with both. It is higher than on the laptop with either version, most likely because of the driver of this card.
+
 ### Memory while you work
 
 | Open | Working set, before and now | Private memory, before and now |
