@@ -15,6 +15,7 @@ use floem::event::{DragConfig, Event, EventCallbackConfig, EventPropagation, Pha
 use floem::kurbo::{Point, Rect, Vec2};
 use floem::prelude::*;
 use floem::ui_events::pointer::PointerButton;
+use xvc_core::PULL;
 
 use crate::app::{App, Closing, Id, Root, background, next_id};
 use crate::clip;
@@ -23,7 +24,6 @@ use crate::drag::Held;
 use crate::files::{self, How};
 use crate::frame::Menu;
 use crate::theme::{self, Weight, button, icon, icon_button, icons, semibold, shortened};
-use crate::window::PULL;
 
 pub const ROW: f64 = 28.0;
 /// How far a row starts to the right of the one it is in.
@@ -1023,7 +1023,7 @@ fn row_view(app: App, row: Row) -> Box<dyn View> {
         let line = Stack::horizontal()
             .children(label)
             .style(move |s| s.width_full().height(ROW).padding_left(indent).padding_right(4.0).items_center());
-        return theme::tip(app, line, move || told.clone()).style(|s| s.width_full()).into_any();
+        return theme::tip(line, move || told.clone()).style(|s| s.width_full()).into_any();
     }
     entry_view(app, row).into_any()
 }
@@ -1132,7 +1132,7 @@ fn entry_view(app: App, row: Row) -> impl IntoView {
                 .hover(|s| s.background(c.hover))
                 .apply_opt(fill, |s, fill| s.background(fill).hover(|s| s.background(fill)))
         });
-    theme::tip(app, line, move || tip.clone()).style(|s| s.width_full())
+    theme::tip(line, move || tip.clone()).style(|s| s.width_full())
 }
 
 /// What Git says about a file, at the end of its row. A folder only tells that there is

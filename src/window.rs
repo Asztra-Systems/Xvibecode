@@ -15,6 +15,7 @@ use floem::prelude::*;
 use floem::style::{CursorStyle, FocusScope};
 use floem::text::FontWeight;
 use floem::ui_events::pointer::PointerButton;
+use xvc_core::{PULL, scoped};
 
 use crate::app::{App, Ask, Choice, Closing, Id, Launch, Question, Shown, Tab as Open};
 use crate::disk::{self, Kind, Trouble};
@@ -28,15 +29,13 @@ use crate::{arrange, diff, explorer, find, frame, keys, quick, screen, search, s
 
 /// How wide the explorer is at first, at least and at most.
 const EXPLORER: (f64, f64, f64) = (228.0, 180.0, 420.0);
-/// How far something is pulled before it comes along. A press is seldom quite still.
-pub const PULL: f64 = 6.0;
 /// A group that is narrower than this needs its row for the tabs.
 const NARROW: f64 = 300.0;
 
 pub fn view(app: App) -> impl IntoView {
     let width = RwSignal::new(EXPLORER.0);
     let shows_folders = move || app.sidebar.get() && app.has_roots();
-    let parts = (theme::outline(app), explorer::view(app), search::view(app), source::view(app));
+    let parts = (theme::outline(), explorer::view(app), search::view(app), source::view(app));
     let sidebar = Stack::new().children(parts).style(move |s| {
         s.apply(theme::pane(app.colors().side_pane))
             .width(width.get())
@@ -250,12 +249,6 @@ fn at(place: Rect) -> floem::style::Style {
         .pointer_events_auto()
 }
 
-/// Children that come and go end with what they depend on here, and not after it.
-pub fn scoped(stack: Stack) -> Stack {
-    stack.view_id().set_scope(Scope::current());
-    stack
-}
-
 fn group(app: App, key: Part) -> impl IntoView {
     let place = Memo::new(move |_| app.places.with(|places| places.group(key)));
     let is_empty =
@@ -270,7 +263,7 @@ fn group(app: App, key: Part) -> impl IntoView {
             .justify_center()
             .apply_if(!is_empty.get(), |s| s.hide())
     });
-    Stack::vertical().children((theme::outline(app), tabs(app, key), empty)).style(move |s| match place.get() {
+    Stack::vertical().children((theme::outline(), tabs(app, key), empty)).style(move |s| match place.get() {
         Some(place) => s.apply(theme::pane(app.colors().pane)).apply(at(place)),
         None => s.hide(),
     })
@@ -655,9 +648,9 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
                 .border_radius(5.0)
                 .color(if is_active() { c.text } else { c.muted })
                 .hover(|s| s.color(c.text))
-                .apply(theme::focus_ring(c))
+                .apply(theme::focus_ring())
         });
-    let label = theme::tip(app, label, path);
+    let label = theme::tip(label, path);
     let shows_close = move || is_active() || is_near.get() || has_keys.get();
     let close = Button::new()
         .children(icon(app, || icons::CLOSE, 13.0, move |c| if shows_close() { c.subtle } else { Color::TRANSPARENT }))
@@ -672,7 +665,7 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
                 .justify_center()
                 .border_radius(5.0)
                 .hover(|s| s.background(c.hover))
-                .apply(theme::focus_ring(c))
+                .apply(theme::focus_ring())
         });
     let close_view = close.view_id();
     let tab = Stack::horizontal().children((label, close));

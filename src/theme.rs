@@ -6,16 +6,14 @@
 use std::ops::Deref;
 
 use alacritty_terminal::vte::ansi::NamedColor;
-use floem::context::PaintCx;
-use floem::kurbo::{ParamCurve, PathSeg, Shape, Stroke};
 use floem::prelude::*;
 use floem::style::{BoxShadow, Style, TextOverflow};
 use floem::taffy::Overflow;
 use floem::text::{FontWeight, OverflowWrap, WordBreak};
+use floem::views::PlaceholderTextClass;
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
-use floem::views::{Canvas, PlaceholderTextClass};
 use floem::window::Theme;
-pub use xvc_core::{CODE, INTERFACE, register_fonts};
+pub use xvc_core::{CODE, GAP, INTERFACE, STRIP, focus_ring, outline, pane, register_fonts, semibold, shortened, tip};
 use xvc_core::{DARK, LIGHT, Palette, rgb, rgba};
 
 use crate::app::App;
@@ -23,13 +21,7 @@ use crate::file_icons;
 use crate::git::What;
 
 pub const TITLE_BAR: f64 = 46.0;
-/// The header of the explorer and the row of tabs.
-pub const STRIP: f64 = 40.0;
 pub const FOOTER: f64 = 26.0;
-/// Around the panes and between them.
-pub const GAP: f64 = 8.0;
-/// The corners of a pane.
-const ROUND: f64 = 12.0;
 
 /// Without ligatures, as each character has a place of its own. The signs that
 /// programs like to draw with are only in the font for symbols.
@@ -273,41 +265,10 @@ pub fn window(c: &'static Colors) -> Style {
         .class(ScrollHandleClass, |s| s.background(c.scrollbar).border_radius(3.0))
 }
 
-/// With room for its [`outline`].
-pub fn pane(fill: Color) -> Style {
-    Style::new().background(fill).padding(1.0).border_radius(ROUND).min_width(0.0).min_height(0.0)
-}
-
-/// The line around a pane. A border looks the same, but takes the graphics card through all that is inside of it as
-/// well, each time the window is drawn. So this is its sides and its corners, one by one.
-pub fn outline(app: App) -> impl IntoView {
-    let paint = move |cx: &mut PaintCx, _| {
-        let (color, line) = (app.colors().ring, Stroke::new(1.0));
-        let around = cx.layout_rect_local.inset(-0.5).to_rounded_rect(ROUND - 0.5);
-        for part in around.path_segments(0.01) {
-            match part {
-                // A corner has round ends, which are half as long as the line is wide.
-                PathSeg::Line(side) if side.length() > 1.0 => {
-                    let end = 0.5 / side.length();
-                    cx.stroke(&side.subsegment(end..1.0 - end), color, &line);
-                }
-                PathSeg::Line(_) => {}
-                corner => cx.stroke(&corner, color, &line),
-            }
-        }
-    };
-    Canvas::new(paint).style(|s| s.absolute().inset(0.0).pointer_events_none())
-}
-
-/// Floats above the panes.
+/// Floats above the panes, over its shadow.
 pub fn raised(c: &Colors) -> Style {
     let shadow = BoxShadow::new().color(c.shadow).blur_radius(20.0).spread(-6.0).top_offset(6.0).bottom_offset(-6.0);
-    Style::new()
-        .background(c.raised)
-        .border(1.0)
-        .border_color(c.border)
-        .border_radius(10.0)
-        .apply_box_shadows(vec![shadow])
+    xvc_core::raised().apply_box_shadows(vec![shadow])
 }
 
 pub fn input(c: &Colors) -> Style {
@@ -325,12 +286,6 @@ pub fn input(c: &Colors) -> Style {
         .focus(move |s| s.border_color(focus))
 }
 
-/// Shows where the keyboard is once it is used to get around.
-pub fn focus_ring(c: &Colors) -> Style {
-    let color = c.focus;
-    Style::new().focus_visible(move |s| s.outline(2.0).outline_color(color))
-}
-
 /// A square or a row that can be pressed.
 fn pressable(c: &Colors) -> Style {
     let (hover, pressed) = (c.hover, c.selected);
@@ -339,16 +294,7 @@ fn pressable(c: &Colors) -> Style {
         .flex_shrink(0.0)
         .hover(move |s| s.background(hover))
         .active(move |s| s.background(pressed))
-        .apply(focus_ring(c))
-}
-
-pub fn semibold() -> Style {
-    Style::new().font_weight(FontWeight::SEMI_BOLD)
-}
-
-/// Text that gives way when there is no room for it.
-pub fn shortened() -> Style {
-    Style::new().min_width(0.0).text_ellipsis()
+        .apply(focus_ring())
 }
 
 /// Text that goes on in the next line. A long path has no space to do that at.
@@ -358,6 +304,8 @@ pub fn wrapped() -> Style {
 }
 
 pub mod icons {
+    pub use xvc_core::CLOSE_ICON as CLOSE;
+
     macro_rules! icons {
         ($($name:ident $file:literal)*) => {
             $(pub const $name: &str = include_str!(concat!("../assets/icons/", $file, ".svg"));)*
@@ -365,7 +313,6 @@ pub mod icons {
     }
     icons! {
         CHECK "check"
-        CLOSE "x"
         DOWN "chevron-down"
         DOWN_TO "arrow-down-to-line"
         FILE_ADD "file-plus"
@@ -394,19 +341,14 @@ pub mod icons {
     }
 }
 
-/// An icon in a square of this size, in the color of the text around it unless
-/// `color` says otherwise.
+/// The icon of xvc-core, which can have any of the colors here.
 pub fn icon(
     app: App,
     svg: impl Fn() -> &'static str + 'static,
     size: f64,
     color: impl Fn(&Colors) -> Color + 'static,
 ) -> impl IntoView {
-    Svg::new(svg).style(move |s| {
-        // The picture itself is 24 wide, and a list would scroll to all of it.
-        let s = s.size(size, size).flex_shrink(0.0).overflow_x(Overflow::Hidden).overflow_y(Overflow::Hidden);
-        s.color(color(app.colors()))
-    })
+    xvc_core::icon(svg, size, move |_| color(app.colors()))
 }
 
 /// What kind of file this is, by its name, also after that changes. The picture keeps its
@@ -421,26 +363,6 @@ pub fn swatch(app: App, accent: impl Fn() -> &'static Accent + 'static) -> impl 
     Empty::new().style(move |s| {
         let fill = accent().colors(app.theme.get()).primary;
         s.size(12.0, 12.0).flex_shrink(0.0).border_radius(6.0).background(fill)
-    })
-}
-
-pub fn tip<T: Into<String>>(
-    app: App,
-    view: impl IntoView + 'static,
-    text: impl Fn() -> T + 'static,
-) -> floem::views::Tooltip {
-    Tooltip::new(view, move || {
-        Label::new(text().into()).style(move |s| {
-            let c = app.colors();
-            s.background(c.tooltip)
-                .color(c.on_tooltip)
-                .font_family(INTERFACE.to_owned())
-                .font_size(12.0)
-                .font_weight(FontWeight::MEDIUM)
-                .padding_horiz(8.0)
-                .padding_vert(5.0)
-                .border_radius(7.0)
-        })
     })
 }
 
@@ -470,7 +392,7 @@ pub fn quiet_button<T: Into<String>>(
         })
         .semantics(move |node| node.set_label(name().into()))
         .style(move |s| s.apply(pressable(app.colors())).size(28.0, 28.0).justify_center().border_radius(7.0));
-    tip(app, button, name).style(|s| s.flex_shrink(0.0))
+    tip(button, name).style(|s| s.flex_shrink(0.0))
 }
 
 #[derive(Clone, Copy, PartialEq)]

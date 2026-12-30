@@ -437,7 +437,7 @@ fn row_view(app: App, row: Row) -> impl IntoView {
                 .apply_if(is_line, |s| s.hover(|s| s.background(c.hover)))
                 .apply_if(is_chosen.get(), |s| s.background(c.selected).hover(|s| s.background(c.selected)))
         });
-    theme::tip(app, line, move || tip.clone()).style(|s| s.width_full())
+    theme::tip(line, move || tip.clone()).style(|s| s.width_full())
 }
 
 /// A line with its matches marked. What does not fit is cut off at its end.

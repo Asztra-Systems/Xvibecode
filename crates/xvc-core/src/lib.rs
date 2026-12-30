@@ -4,7 +4,11 @@
 //! program says itself.
 
 mod fonts;
+mod look;
 mod palette;
 
 pub use fonts::{CODE, INTERFACE, register_fonts};
+pub use look::{
+    CLOSE_ICON, GAP, PULL, STRIP, focus_ring, icon, outline, pane, raised, scoped, semibold, shortened, tip,
+};
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};

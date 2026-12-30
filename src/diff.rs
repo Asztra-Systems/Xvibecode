@@ -21,6 +21,7 @@ use floem::views::editor::layout::{LineExtraStyle, TextLayoutLine};
 use floem::views::editor::text::{SimpleStyling, Styling, WrapMethod};
 use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
+use xvc_core::scoped;
 
 use crate::app::{App, Id, Place, Tab, background, next_id};
 use crate::disk;
@@ -28,7 +29,6 @@ use crate::editor::{self, LINE, OpenFile};
 use crate::git::{self, Line, Mark, Name, Problem, Side, Stop, What};
 use crate::repos::Repo;
 use crate::theme::{self, Weight, button, icon, icon_button, icons, shortened};
-use crate::window::scoped;
 
 /// So many lines are left above a change that is gone to. Near the top all of them are.
 const ABOVE: usize = 4;
