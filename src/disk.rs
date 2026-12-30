@@ -1,18 +1,17 @@
 //! Everything that reads or writes the user's folders. Nothing here knows about
 //! the window, and all of it may block, so it runs away from the UI thread.
 
-use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, BufWriter, ErrorKind, Write};
+use std::fs;
+use std::io::{self, BufRead, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use floem::views::editor::core::xi_rope::Rope;
+use xvc_base::{Expected, WriteError, replace_file};
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 /// The editor is slow with larger files, so they are declined.
 const LARGEST: u64 = 16 * 1024 * 1024;
-/// How many names a save tries for its draft.
-const DRAFTS: u32 = 100;
-/// As much of a file as is written or compared at once.
+/// As much of a file as is compared at once.
 const PIECE: usize = 64 * 1024;
 
 /// The text of a file, and whether a byte order mark comes before it. Together
@@ -122,6 +121,16 @@ impl From<io::Error> for Trouble {
     }
 }
 
+impl From<WriteError> for Trouble {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::Changed => Self::Changed,
+            WriteError::Missing => Self::Missing,
+            other => Self::Failed(other.to_string()),
+        }
+    }
+}
+
 pub fn load(path: &Path) -> Result<Contents, Trouble> {
     let refuse = |why: &str| Err(Trouble::Failed(why.to_owned()));
     if fs::metadata(path)?.len() > LARGEST {
@@ -143,13 +152,10 @@ pub fn load(path: &Path) -> Result<Contents, Trouble> {
     Ok(Contents { text: Rope::from(text), bom })
 }
 
-/// Replace a file that still is as `expected`. The new version is written beside
-/// it and renamed over it, so a reader finds the old file or the new one.
+/// Replace a file that still is as `expected`.
 pub fn save(path: &Path, new: &Contents, expected: &Contents) -> Result<(), Trouble> {
-    check_unchanged(path, expected)?;
-    // Renaming can replace a file that may not be written. Opening it cannot.
-    File::options().write(true).open(path)?;
-    write_beside(path, new, true, || check_unchanged(path, expected))
+    let is_expected = |file: &mut dyn Read| expected.is_all_of(BufReader::with_capacity(PIECE, file));
+    Ok(replace_file(path, new.pieces(), Expected::Version(&is_expected))?)
 }
 
 /// Write to a path the user chose in the save dialog, which has asked about
@@ -158,91 +164,7 @@ pub fn save_copy(target: &Path, contents: &Contents, original: &Path) -> Result<
     if fs::canonicalize(target).is_ok_and(|target| target == original) {
         return Err(Trouble::Failed("Choose another name. The copy cannot replace the file it is for.".into()));
     }
-    write_beside(target, contents, false, || Ok(()))
-}
-
-fn check_unchanged(path: &Path, expected: &Contents) -> Result<(), Trouble> {
-    let length: usize = expected.pieces().map(<[u8]>::len).sum();
-    let same = fs::metadata(path)?.len() == length as u64
-        && expected.is_all_of(BufReader::with_capacity(PIECE, File::open(path)?))?;
-    if same { Ok(()) } else { Err(Trouble::Changed) }
-}
-
-/// With `is_there` it only ever takes the place of a file. One that was moved away
-/// meanwhile must not appear again where it was.
-fn write_beside(
-    path: &Path,
-    new: &Contents,
-    is_there: bool,
-    ready: impl Fn() -> Result<(), Trouble>,
-) -> Result<(), Trouble> {
-    // From here on the draft is ours. Without one there is nothing to clean up.
-    let (draft, file) = create_draft(path)?;
-    let mut is_replacing = false;
-    let write = || {
-        let mut to = BufWriter::with_capacity(PIECE, file);
-        new.pieces().try_for_each(|piece| to.write_all(piece))?;
-        let file = to.into_inner().map_err(io::IntoInnerError::into_error)?;
-        file.sync_all()?;
-        drop(file);
-        ready()?;
-        is_replacing = is_there || path.exists();
-        if is_replacing {
-            replace(path, &draft)?
-        } else {
-            fs::rename(&draft, path)?
-        }
-        Ok(())
-    };
-    let written = write();
-    // Should Windows fail halfway, the draft is the only file there is. Where there was
-    // nothing to replace, it did not begin.
-    if written.is_err() && (!is_replacing || written == Err(Trouble::Missing) || path.exists()) {
-        let _ = fs::remove_file(&draft);
-    }
-    written
-}
-
-/// A new file beside `path`. A name that is taken, by a save that is under way
-/// or by anything else, is passed over and what has it stays as it is.
-fn create_draft(path: &Path) -> io::Result<(PathBuf, File)> {
-    for number in 0..DRAFTS {
-        let draft = draft_path(path, number);
-        match File::options().write(true).create_new(true).open(&draft) {
-            // Windows denies access where a folder has the name.
-            Err(error) if error.kind() == ErrorKind::AlreadyExists || fs::symlink_metadata(&draft).is_ok() => {}
-            file => return Ok((draft, file?)),
-        }
-    }
-    Err(io::Error::new(ErrorKind::AlreadyExists, "Too many files from unfinished saves are beside it."))
-}
-
-fn draft_path(path: &Path, number: u32) -> PathBuf {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!(".{name}.{}-{number}.saving", std::process::id()))
-}
-
-/// Put the draft in the place of a file, which keeps its permissions, attributes
-/// and other streams. A rename would give it the permissions of its folder, and
-/// so open a protected file to others.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn replace(path: &Path, draft: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use std::ptr::null;
-    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    let (path, draft) = (wide(path), wide(draft));
-    // SAFETY: Both paths end in a zero and outlive the call. The rest may be null.
-    let is_done = unsafe {
-        windows_sys::Win32::Storage::FileSystem::ReplaceFileW(path.as_ptr(), draft.as_ptr(), null(), 0, null(), null())
-    };
-    if is_done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-}
-
-#[cfg(not(windows))]
-fn replace(path: &Path, draft: &Path) -> io::Result<()> {
-    fs::set_permissions(draft, fs::metadata(path)?.permissions())?;
-    fs::rename(draft, path)
+    Ok(replace_file(target, contents.pieces(), Expected::Anything)?)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -387,116 +309,6 @@ mod tests {
     }
 
     #[test]
-    fn a_change_during_the_save_is_caught_before_the_file_is_replaced() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.rs");
-        fs::write(&path, "old").unwrap();
-        let old = load(&path).unwrap();
-        let result = write_beside(&path, &contents("mine", false), true, || {
-            fs::write(&path, "theirs")?;
-            check_unchanged(&path, &old)
-        });
-        assert_eq!(result, Err(Trouble::Changed));
-        assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
-        assert_eq!(names(folder.path()), ["a.rs"]);
-    }
-
-    #[test]
-    fn a_file_with_the_name_of_a_draft_is_neither_used_nor_removed() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.rs");
-        fs::write(&path, "old").unwrap();
-        let old = load(&path).unwrap();
-        fs::write(draft_path(&path, 0), "someone else's").unwrap();
-        fs::create_dir(draft_path(&path, 1)).unwrap();
-        let before = names(folder.path());
-        let untouched = || {
-            assert_eq!(fs::read_to_string(draft_path(&path, 0)).unwrap(), "someone else's");
-            assert_eq!(names(folder.path()), before);
-        };
-
-        // Neither by a save that fails after it wrote its own draft, nor by one that works.
-        let refused = write_beside(&path, &contents("mine", false), true, || {
-            assert_eq!(fs::read_to_string(draft_path(&path, 2)).unwrap(), "mine");
-            Err(Trouble::Changed)
-        });
-        assert_eq!(refused, Err(Trouble::Changed));
-        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
-        untouched();
-        save(&path, &contents("mine", false), &old).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
-        untouched();
-    }
-
-    #[test]
-    fn a_save_without_a_free_name_changes_nothing() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.rs");
-        fs::write(&path, "old").unwrap();
-        for number in 0..DRAFTS {
-            fs::write(draft_path(&path, number), number.to_string()).unwrap();
-        }
-        let result = save(&path, &contents("mine", false), &load(&path).unwrap());
-        assert!(matches!(result, Err(Trouble::Failed(_))));
-        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
-        for number in 0..DRAFTS {
-            assert_eq!(fs::read_to_string(draft_path(&path, number)).unwrap(), number.to_string());
-        }
-        assert_eq!(names(folder.path()).len(), DRAFTS as usize + 1);
-    }
-
-    #[test]
-    fn two_saves_at_once_keep_to_their_own_drafts() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.rs");
-        fs::write(&path, "old").unwrap();
-        // While the first one has its draft, another one fails and a third one works.
-        write_beside(&path, &contents("first", false), true, || {
-            let second = write_beside(&path, &contents("second", false), true, || Err(Trouble::Changed));
-            assert_eq!(second, Err(Trouble::Changed));
-            assert_eq!(fs::read_to_string(&path).unwrap(), "old");
-            write_beside(&path, &contents("third", false), true, || Ok(()))?;
-            assert_eq!(fs::read_to_string(&path).unwrap(), "third");
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "first");
-        assert_eq!(names(folder.path()), ["a.rs"]);
-    }
-
-    #[test]
-    fn a_save_that_fails_leaves_no_draft_where_there_is_no_file() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.rs");
-        fs::write(&path, "old").unwrap();
-        let old = load(&path).unwrap();
-        let result = write_beside(&path, &contents("mine", false), true, || {
-            fs::remove_file(&path)?;
-            check_unchanged(&path, &old)
-        });
-        assert_eq!(result, Err(Trouble::Missing));
-        assert_eq!(names(folder.path()), [""; 0]);
-    }
-
-    #[test]
-    fn a_file_that_may_not_be_written_stays() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("a.rs");
-        fs::write(&path, "old").unwrap();
-        let old = load(&path).unwrap();
-        let writable = fs::metadata(&path).unwrap().permissions();
-        let mut read_only = writable.clone();
-        read_only.set_readonly(true);
-        fs::set_permissions(&path, read_only).unwrap();
-        assert!(matches!(save(&path, &contents("mine", false), &old), Err(Trouble::Failed(_))));
-        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
-        assert_eq!(names(folder.path()), ["a.rs"]);
-        fs::set_permissions(&path, writable).unwrap();
-        save(&path, &contents("mine", false), &old).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
-    }
-
-    #[test]
     fn a_copy_leaves_the_original_alone() {
         let folder = tempfile::tempdir().unwrap();
         let original = fs::canonicalize(folder.path()).unwrap().join("a.rs");
@@ -516,7 +328,7 @@ mod tests {
             fs::write(&path, bytes).unwrap();
             assert!(matches!(load(&path), Err(Trouble::Failed(_))), "{bytes:?}");
         }
-        File::create(&path).unwrap().set_len(LARGEST + 1).unwrap();
+        fs::File::create(&path).unwrap().set_len(LARGEST + 1).unwrap();
         assert!(matches!(load(&path), Err(Trouble::Failed(_))));
         fs::write(&path, "").unwrap();
         assert_eq!(load(&path).unwrap(), contents("", false));
@@ -591,19 +403,6 @@ mod tests {
         let native = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
         assert_eq!(hints(&paths), expected.map(native));
         assert_eq!(hints(&paths[..1]), [""]);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_save_never_makes_a_file_that_was_moved_away() {
-        let folder = tempfile::tempdir().unwrap();
-        let (path, moved) = (folder.path().join("old.rs"), folder.path().join("new.rs"));
-        fs::write(&path, "old").unwrap();
-        // The last check saw it, and then it went.
-        let result = write_beside(&path, &contents("mine", false), true, || Ok(fs::rename(&path, &moved)?));
-        assert_eq!(result, Err(Trouble::Missing));
-        assert_eq!(fs::read_to_string(&moved).unwrap(), "old");
-        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1, "no draft either");
     }
 
     #[test]

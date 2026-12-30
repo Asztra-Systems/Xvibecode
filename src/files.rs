@@ -10,6 +10,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
+use xvc_base::move_without_replacing;
+
 use crate::disk::{self, Kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +160,7 @@ pub fn rename(root: &Path, path: &Path, name: &str) -> Result<PathBuf, String> {
     check_folder(root, folder)?;
     let to = folder.join(name);
     if to != path {
-        move_to(path, &to).map_err(|error| says(&error))?;
+        move_without_replacing(path, &to).map_err(|error| says(&error))?;
     }
     Ok(to)
 }
@@ -279,7 +281,7 @@ pub fn carry_out(plan: &Plan, progress: &Progress) -> Outcome {
         }
         let is_done = match plan.how {
             How::Copy => copy(&step.from, &step.to, progress, &mut outcome),
-            How::Move => match move_to(&step.from, &step.to) {
+            How::Move => match move_without_replacing(&step.from, &step.to) {
                 Ok(()) => true,
                 Err(error) if is_elsewhere(&error) => move_across(step, progress, &mut outcome),
                 Err(error) => {
@@ -443,16 +445,6 @@ fn is_elsewhere(error: &io::Error) -> bool {
     error.kind() == ErrorKind::CrossesDevices
 }
 
-/// Fails if something has the name, unlike a rename of the standard library.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn move_to(from: &Path, to: &Path) -> io::Result<()> {
-    let (from, to) = (wide(from), wide(to));
-    // SAFETY: Both paths end in a zero and outlive the call.
-    let is_done = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
-    if is_done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-}
-
 /// Fails if something has the name. A copy that is stopped leaves nothing behind.
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -466,15 +458,6 @@ fn copy_file(from: &Path, to: &Path, progress: &Progress) -> io::Result<()> {
         CopyFileExW(from.as_ptr(), to.as_ptr(), None, std::ptr::null(), stop, COPY_FILE_FAIL_IF_EXISTS)
     };
     if is_done == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
-}
-
-#[cfg(not(windows))]
-fn move_to(from: &Path, to: &Path) -> io::Result<()> {
-    let is_same = fs::canonicalize(to).is_ok_and(|to| fs::canonicalize(from).is_ok_and(|from| from == to));
-    if is_there(to) && !is_same {
-        return Err(ErrorKind::AlreadyExists.into());
-    }
-    fs::rename(from, to)
 }
 
 #[cfg(not(windows))]
