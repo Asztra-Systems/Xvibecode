@@ -344,6 +344,15 @@ fn what_the_bin_does_not_take_stays_and_so_does_a_root() {
     test.answer("Move to Recycle Bin");
     assert!(kept.exists());
     assert!(test.notice().contains("left alone"), "{}", test.notice());
+    assert!(test.notice().ends_with("Shift+Alt+R in the explorer reveals kept.txt in File Explorer."));
+    // Of several, the keys get to the first, and all of them can be deleted again.
+    test.control("a");
+    let all = test.app.tree.chosen_entries(test.app);
+    test.named(NamedKey::Delete);
+    test.answer("Move to Recycle Bin");
+    assert!(test.notice().contains(&format!("reveals {} in", disk::name(&all[0]))), "{}", test.notice());
+    assert_eq!(test.app.tree.selected.get_untracked().as_ref(), all.first());
+    assert_eq!(test.app.tree.chosen_entries(test.app), all);
     test.app.tree.go_to(test.root("left/app").path.clone());
     test.app.tree.focus();
     test.settle();

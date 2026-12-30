@@ -42,6 +42,8 @@ struct Done {
     made: Vec<PathBuf>,
     gone: Vec<PathBuf>,
     failed: Vec<Problem>,
+    /// What stays because of the Recycle Bin.
+    refused: Vec<PathBuf>,
     links: usize,
     is_stopped: bool,
     files: u64,
@@ -387,8 +389,8 @@ impl App {
         let (sources, what) = (paths.clone(), format!("Moving {} to the Recycle Bin", count(&paths)));
         let folder = paths[0].parent().unwrap_or(&paths[0]).to_owned();
         let work = move |_: &Progress| {
-            let files::Recycled { gone, failed } = files::recycle(&paths);
-            Done { gone, failed, ..Done::default() }
+            let files::Recycled { gone, failed, refused } = files::recycle(&paths);
+            Done { gone, failed, refused, ..Done::default() }
         };
         self.change(what, sources.clone(), folder, work, move |done| {
             self.report_problems(done, &sources, "moved to the Recycle Bin");
@@ -515,6 +517,10 @@ impl App {
             let links =
                 if done.links == 1 { "A link in it was".into() } else { format!("{} links in it were", done.links) };
             says.push(format!("{links} left out, as links are not copied."));
+        }
+        // File Explorer can do more about these. They are still chosen, unless someone has gone on to something else.
+        if let Some(path) = self.tree.go_to_chosen(&done.refused) {
+            says.push(format!("Shift+Alt+R in the explorer reveals {} in File Explorer.", disk::name(&path)));
         }
         if !says.is_empty() {
             self.notice.set(Some(says.join(" ")));
