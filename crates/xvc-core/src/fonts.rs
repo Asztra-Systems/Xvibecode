@@ -2,7 +2,6 @@ use floem::text::FONT_CONTEXT;
 
 /// The packaged font, and the system's own for what it lacks.
 pub const INTERFACE: &str = "eXposition Sans, Segoe UI, Segoe UI Symbol, sans-serif";
-pub const CODE: &str = "Cascadia Code, Cascadia Mono, Consolas, monospace";
 
 /// Makes the packaged font known, before the first text is laid out.
 pub fn register_fonts() {

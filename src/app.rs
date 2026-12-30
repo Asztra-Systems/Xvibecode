@@ -12,11 +12,12 @@ use std::time::Duration;
 use floem::ViewId;
 use floem::kurbo::{Point, Size};
 use floem::prelude::*;
+use floem::settle::PendingWork;
 use floem::window::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use rfd::FileDialog;
+pub use xvc_core::next_id;
 use xvc_core::{Dock, Layout, Move, Rules, Side, Target, set_palette};
-pub use xvc_core::{background, next_id};
 
 use crate::arrange::Job;
 use crate::diff::Diff;
@@ -36,6 +37,22 @@ use crate::watch::Watch;
 
 /// A group of tabs has room for a tab and a few lines below it.
 const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true, may_split: true };
+
+/// Run `work` on a thread of its own and `done` with the result on this one.
+/// If `scope` has ended by then, the result is dropped.
+pub fn background<T: Send + 'static>(
+    scope: Scope,
+    work: impl FnOnce() -> T + Send + 'static,
+    done: impl FnOnce(T) + 'static,
+) {
+    let send = scope.create_sender(done);
+    // A test can wait for this to end.
+    let pending = PendingWork::current().guard("background work");
+    std::thread::spawn(move || {
+        send(work());
+        drop(pending);
+    });
+}
 
 /// Names a root or a file for as long as the window has it. A folder that is
 /// removed and added again gets another one.

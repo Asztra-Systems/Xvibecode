@@ -34,7 +34,6 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use floem::window::{Icon, RgbaIcon, WindowConfig, WindowsCornerPreference};
-use xvc_core::Graphics;
 
 /// Every argument is a folder to open.
 fn main() {
@@ -42,7 +41,7 @@ fn main() {
         eprintln!("{why}");
         std::process::exit(2);
     }
-    let begun = xvc_core::begin(Graphics::PreferOpenGl);
+    let begun = xvc_core::begin();
     let folders: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let prefs = prefs::Prefs::of_this_user();
     theme::register_fonts();

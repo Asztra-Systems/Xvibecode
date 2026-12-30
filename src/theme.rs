@@ -13,11 +13,11 @@ use floem::text::{OverflowWrap, WordBreak};
 use floem::views::PlaceholderTextClass;
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::window::Theme;
+use xvc_core::{DARK, LIGHT, Palette, pressable, rgb, rgba};
 pub use xvc_core::{
-    CODE, GAP, INTERFACE, STRIP, Weight, focus_ring, outline, pane, press_button, raised, register_fonts, semibold,
+    GAP, INTERFACE, STRIP, Weight, focus_ring, outline, pane, press_button, raised, register_fonts, semibold,
     shortened, tip, weighty,
 };
-use xvc_core::{DARK, LIGHT, Palette, pressable, rgb, rgba};
 
 use crate::app::App;
 use crate::file_icons;
@@ -26,6 +26,7 @@ use crate::git::What;
 pub const TITLE_BAR: f64 = 46.0;
 pub const FOOTER: f64 = 26.0;
 
+pub const CODE: &str = "Cascadia Code, Cascadia Mono, Consolas, monospace";
 /// Without ligatures, as each character has a place of its own. The signs that
 /// programs like to draw with are only in the font for symbols.
 pub const TERMINAL: &str = "Cascadia Mono, Consolas, Segoe UI Symbol, monospace";
