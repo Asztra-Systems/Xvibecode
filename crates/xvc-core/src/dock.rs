@@ -79,9 +79,11 @@ impl Dock {
     }
 
     /// Give a new tab a place. If it cannot be there, as that group is gone by now, it goes to
-    /// the bottom or else to the others. Without `in_front`, all that is shown stays.
+    /// the bottom or else to the others. Without `in_front`, all that is shown stays, and a bottom
+    /// that is hidden stays so.
     pub fn add(self, tab: Key, to: Target, in_front: bool) {
         self.layout.update(|layout| {
+            let hides_bottom = layout.has_bottom() && !layout.shows_bottom();
             let used = layout.in_use().front;
             let fronts: Vec<_> = layout.groups().into_iter().filter_map(|group| group.front).collect();
             layout.put(tab, to);
@@ -92,6 +94,9 @@ impl Dock {
                 let there = layout.group_of(tab).map(|group| group.tabs.clone()).unwrap_or_default();
                 let front = fronts.into_iter().find(|front| there.contains(front));
                 front.into_iter().chain(used).for_each(|tab| layout.show(tab));
+                if hides_bottom {
+                    layout.show_bottom(false);
+                }
             }
         });
     }
@@ -294,5 +299,13 @@ mod tests {
         dock.add(3, main, false);
         assert_eq!(dock.layout.with_untracked(Layout::in_front), [1, 2]);
         assert_eq!(dock.current.get_untracked(), Some(2));
+        // Nor does a bottom that is hidden open for it.
+        dock.show(1);
+        dock.hide_bottom();
+        dock.add(4, dock.layout.with_untracked(Layout::at_bottom), false);
+        assert_eq!(dock.layout.with_untracked(Layout::in_front), [1]);
+        assert_eq!(dock.current.get_untracked(), Some(1));
+        dock.show(4);
+        assert_eq!(dock.layout.with_untracked(Layout::in_front), [1, 4]);
     }
 }
