@@ -607,9 +607,11 @@ impl Layout {
         text
     }
 
-    /// The other way round. A tab that `known` has no number for is left out, and so
-    /// is a group without any. Nothing comes of text that is not as it was written.
-    pub(crate) fn read(rules: Rules, text: &str, mut known: impl FnMut(&str) -> Option<Key>) -> Option<Self> {
+    /// The other way round, with the rules of this one. A tab that `known` has no number for is
+    /// left out, and so is a group without any. Nothing comes of text that is not as it was
+    /// written. The numbers go on from here, so that no view of a group or a divider is taken for
+    /// that of another.
+    pub(crate) fn read(&self, text: &str, mut known: impl FnMut(&str) -> Option<Key>) -> Option<Self> {
         struct Reader<'a, F> {
             lines: std::str::Lines<'a>,
             layout: Layout,
@@ -649,7 +651,7 @@ impl Layout {
                 }
             }
         }
-        let (lines, layout) = (text.lines(), Self::new(rules));
+        let (lines, layout) = (text.lines(), Self { last: self.last, ..Self::new(self.rules) });
         let mut reader = Reader { lines, layout, used: None, placed: Vec::new(), known: &mut known };
         let main = reader.node(0)?;
         let (mut bottom, mut share, mut is_shown) = (None, None, false);
@@ -900,8 +902,7 @@ mod tests {
                 assert!(one.width() >= LEAST.width && one.height() >= LEAST.height, "step {step}: {one:?}");
                 assert!(places[at + 1..].iter().all(|(_, other)| one.intersect(*other).area() == 0.0), "step {step}");
             }
-            let again =
-                Layout::read(RULES, &layout.write(|tab| Some(tab.to_string())), |name| name.parse().ok()).unwrap();
+            let again = layout.read(&layout.write(|tab| Some(tab.to_string())), |name| name.parse().ok()).unwrap();
             assert_eq!(rows(&again), rows(&layout), "step {step}");
         }
     }
@@ -916,16 +917,15 @@ mod tests {
         layout.resize(&divider, Point::new(400.0, 300.0));
         layout.show(101);
         let text = layout.write(|tab| Some(format!("tab {tab}")));
-        let again =
-            Layout::read(RULES, &text, |name| name.strip_prefix("tab ")?.parse().ok()).expect("what was written");
+        let again = layout.read(&text, |name| name.strip_prefix("tab ")?.parse().ok()).expect("what was written");
         assert_eq!((rows(&again), again.in_use().front), (rows(&layout), Some(101)));
         let places =
             |layout: &Layout| layout.places(SIZE).groups.into_iter().map(|(_, place)| place).collect::<Vec<_>>();
         assert_eq!(places(&again), places(&layout));
         // Those that are gone take their groups with them.
-        let fewer = Layout::read(RULES, &text, |name| (name == "tab 105").then_some(105)).unwrap();
+        let fewer = layout.read(&text, |name| (name == "tab 105").then_some(105)).unwrap();
         assert_eq!((rows(&fewer), fewer.has_bottom()), (vec![vec![105]], false));
-        let none = Layout::read(RULES, &text, |_| None).unwrap();
+        let none = layout.read(&text, |_| None).unwrap();
         assert_eq!(rows(&none), [[0; 0]]);
     }
 
@@ -960,7 +960,7 @@ mod tests {
         let name = |tab| (tab != 106).then(|| format!("file C:\\work\\{tab}.txt"));
         assert_eq!(layout.write(name), written);
         let known = |name: &str| name.strip_prefix("file C:\\work\\")?.strip_suffix(".txt")?.parse().ok();
-        let again = Layout::read(RULES, written, known).unwrap();
+        let again = Layout::new(RULES).read(written, known).unwrap();
         assert_eq!(rows(&again), [vec![101], vec![102], vec![103], vec![104, 105]]);
         assert_eq!((again.in_use().front, again.in_front()), (Some(102), vec![101, 102, 103, 104]));
         assert_eq!(again.write(name), written);
@@ -977,9 +977,9 @@ mod tests {
             layout.show(front);
             layout.show_bottom(is_shown);
             let text = layout.write(|tab| Some(tab.to_string()));
-            let flat = Layout::read(Rules { may_split: false, ..RULES }, &text, known).unwrap();
+            let flat = Layout::new(Rules { may_split: false, ..RULES }).read(&text, known).unwrap();
             assert_eq!((rows(&flat), flat.in_use().front), (vec![vec![101, 102, 103, 104, 105]], Some(front)));
-            let above = Layout::read(Rules { has_bottom: false, ..RULES }, &text, known).unwrap();
+            let above = Layout::new(Rules { has_bottom: false, ..RULES }).read(&text, known).unwrap();
             let mut tabs = above.tabs();
             tabs.sort();
             assert_eq!((tabs, above.groups().len()), (vec![101, 102, 103, 104, 105], 2));
@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn a_tab_that_is_written_down_twice_is_there_once() {
-        let layout = Layout::read(RULES, "row 0.5\ntabs 2 1\na\nb\ntabs 2 0 used\nb\nc\n", |name| {
+        let layout = Layout::new(RULES).read("row 0.5\ntabs 2 1\na\nb\ntabs 2 0 used\nb\nc\n", |name| {
             ["a", "b", "c"].iter().position(|known| *known == name).map(|at| at as Key)
         });
         assert_eq!(rows(&layout.unwrap()), [vec![0, 1], vec![2]]);
@@ -1070,8 +1070,8 @@ mod tests {
             "tabs 0 0\nbottom - shown",
             &deep,
         ] {
-            assert_eq!(Layout::read(RULES, damaged, |_| Some(1)), None, "{:?}", &damaged[..damaged.len().min(40)]);
+            assert_eq!(Layout::new(RULES).read(damaged, |_| Some(1)), None, "{:?}", &damaged[..damaged.len().min(40)]);
         }
-        assert!(Layout::read(RULES, "tabs 18446744073709551615 0\na", |_| Some(1)).is_none());
+        assert!(Layout::new(RULES).read("tabs 18446744073709551615 0\na", |_| Some(1)).is_none());
     }
 }

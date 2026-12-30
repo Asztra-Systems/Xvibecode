@@ -472,6 +472,26 @@ fn what_was_written_down_comes_back_without_what_is_gone() {
 }
 
 #[test]
+fn what_is_read_over_something_else_has_views_of_its_own() {
+    let mut test = Test::new(RULES, &[], Labels::new);
+    let known = |name: &str| name.parse().ok();
+    assert!(test.dock().read("row 0.5\ntabs 1 0 used\n1\ntabs 1 0\n2\n", known));
+    test.settle();
+    let (view, group) = (test.host.body_of(1).view, test.group(1));
+    assert!(test.dock().read("column 0.5\ntabs 1 0 used\n1\ntabs 1 0\n2\n", known));
+    test.settle();
+    assert!(test.group(1) != group && test.host.body_of(1).view == view && view.is_valid());
+    // The divider between them is one between rows now.
+    let divider = test.dock().work.get_untracked().unwrap().children()[2].children()[0];
+    divider.request_focus();
+    test.settle();
+    let before = test.place(1).y1;
+    test.window.key_press(keyboard::Key::Named(NamedKey::ArrowDown), Code::Unidentified, Modifiers::empty());
+    test.settle();
+    assert_eq!(test.place(1).y1, before + 16.0);
+}
+
+#[test]
 fn whatever_ends_the_hold_of_a_tab_gives_the_keyboard_back() {
     let mut test = Test::new(RULES, &[1, 2], Labels::new);
     test.click(test.side(2, None));

@@ -187,7 +187,7 @@ impl Dock {
     /// The names in such a text, or nothing if it cannot be read.
     pub fn names(self, text: &str) -> Option<Vec<String>> {
         let mut names = Vec::new();
-        Layout::read(self.layout.with_untracked(Layout::rules), text, |name| {
+        self.layout.get_untracked().read(text, |name| {
             names.push(name.into());
             None
         })?;
@@ -199,7 +199,7 @@ impl Dock {
     /// that is not in the text has no place any more. Whether the text could be read. If not,
     /// everything stays.
     pub fn read(self, text: &str, key: impl FnMut(&str) -> Option<Key>) -> bool {
-        let layout = Layout::read(self.layout.with_untracked(Layout::rules), text, key);
+        let layout = self.layout.get_untracked().read(text, key);
         let is_read = layout.is_some();
         if let Some(layout) = layout {
             self.layout.set(layout);
