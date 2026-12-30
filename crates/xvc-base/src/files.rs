@@ -63,8 +63,8 @@ impl Expected<'_> {
 
 /// Replace a file that still is as `expected`.
 ///
-/// The new version is written beside it and then takes its place, so whoever reads the file finds the old one or the
-/// new one. It keeps its permissions, attributes and other streams. Somebody else who writes at the last moment gets
+/// The new version is written beside it and then takes its place at once, so whoever reads the file finds the old one
+/// or the new one. (On a drive without hard links, such as many sticks, there is none for a moment.) It keeps its permissions, attributes and other streams. Somebody else who writes at the last moment gets
 /// their version back, and this returns `Changed`. While another program has the file open, this waits, for less than
 /// a second.
 pub fn replace_file<'a>(
@@ -269,10 +269,70 @@ pub fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// A rename would give the file the permissions of its folder, and so open a protected one to others.
+#[cfg(windows)]
+fn replace(path: &Path, new: &Path, old: &Path) -> io::Result<()> {
+    replace_unseen(path, new, old, || {})
+}
+
+/// `replace_in_steps` leaves nothing at the path for a moment. A program that reads the file just then, such as a
+/// compiler, finds none. So it works on a second name of the file, and what comes of it takes the place at once.
+#[cfg(windows)]
+fn replace_unseen(path: &Path, new: &Path, old: &Path, meanwhile: impl FnOnce()) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    let second = second_name(new);
+    if fs::hard_link(path, &second).is_err() {
+        // Not every drive has them.
+        return replace_in_steps(path, new, old);
+    }
+    // From here on the file has its path and a second name, which is `second` first and then `old`.
+    if let Err(error) = replace_in_steps(&second, new, old) {
+        remove(&second);
+        remove(old);
+        return Err(error);
+    }
+    meanwhile();
+    let put = is_same(path, old).and_then(|is_same| {
+        // Somebody else has put another file there. That is seen when this is tried again.
+        let changed = || io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION as i32);
+        if is_same { fs::rename(&second, path) } else { Err(changed()) }
+    });
+    if put.is_err() {
+        let _ = patiently(|| fs::rename(&second, new));
+        remove(old);
+    }
+    put
+}
+
+#[cfg(windows)]
+fn second_name(new: &Path) -> PathBuf {
+    let mut name = new.as_os_str().to_owned();
+    name.push(".saving");
+    name.into()
+}
+
+/// Whether two paths are names of one file.
 #[cfg(windows)]
 #[allow(unsafe_code)]
-fn replace(path: &Path, new: &Path, old: &Path) -> io::Result<()> {
+fn is_same(one: &Path, other: &Path) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    let (one, other) = (File::open(one)?, File::open(other)?);
+    let identity = |file: &File| {
+        // SAFETY: The structure is plain data for which zero is valid, and the file is open.
+        let mut told: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut told) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((told.dwVolumeSerialNumber, told.nFileIndexHigh, told.nFileIndexLow))
+    };
+    // Both stay open meanwhile, so that no number is given away again.
+    Ok(identity(&one)? == identity(&other)?)
+}
+
+/// A rename would give the file the permissions of its folder, and so open a protected one to others. This keeps them.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn replace_in_steps(path: &Path, new: &Path, old: &Path) -> io::Result<()> {
     use std::ptr::null;
     use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
     let (path, new, old) = (whole(path)?, whole(new)?, whole(old)?);
@@ -546,6 +606,69 @@ mod tests {
         assert_eq!((read.as_str(), desk.text().as_str()), ("mine", "again"));
         drop(held);
         assert!(desk.is_clean());
+    }
+
+    #[test]
+    fn whoever_reads_during_a_save_finds_a_whole_version() {
+        let desk = Desk::new();
+        let version = |number: usize| vec![b'a' + (number % 26) as u8; 50_000];
+        fs::write(&desk.path, version(0)).unwrap();
+        let is_done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut read = 0;
+                while !is_done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let found = fs::read(&desk.path).expect("it is always there");
+                    assert!(found.len() == 50_000 && found.iter().all(|byte| *byte == found[0]));
+                    read += 1;
+                }
+                read
+            });
+            for number in 1..=200 {
+                replace_file(&desk.path, [&version(number)[..]].into_iter(), Expected::Anything).unwrap();
+            }
+            is_done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert!(reader.join().unwrap() > 10);
+        });
+        assert!(desk.is_clean());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_another_one_replaces_during_the_last_steps_is_not_lost() {
+        let desk = Desk::new();
+        let mut comes = Some("theirs");
+        let result = save_by(&desk.path, "mine", "old", &mut |path, new, old| {
+            replace_unseen(path, new, old, || {
+                if let Some(theirs) = comes.take() {
+                    let other = path.with_file_name("other");
+                    fs::write(&other, theirs).unwrap();
+                    fs::rename(&other, path).unwrap();
+                }
+            })
+        });
+        assert!(matches!(result, Err(WriteError::Changed)), "{result:?}");
+        assert!(desk.text() == "theirs" && desk.is_clean());
+        // It is moved away then.
+        let moved = desk.folder.path().join("moved.txt");
+        let result = save_by(&desk.path, "mine", "theirs", &mut |path, new, old| {
+            replace_unseen(path, new, old, || fs::rename(path, &moved).unwrap())
+        });
+        assert!(matches!(result, Err(WriteError::Missing)), "{result:?}");
+        assert_eq!(
+            (fs::read_to_string(&moved).unwrap().as_str(), desk.names()),
+            ("theirs", vec!["moved.txt".to_owned()])
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_without_second_names_works_as_well() {
+        let desk = Desk::new();
+        // It is the same for a save if the one it wants is taken.
+        fs::create_dir(second_name(&Draft::names(&desk.path, 0).new)).unwrap();
+        save(&desk.path, "mine", "old").unwrap();
+        assert_eq!((desk.text().as_str(), desk.names().len()), ("mine", 2));
     }
 
     #[cfg(windows)]
