@@ -18,8 +18,10 @@ pub fn press_button() -> Button {
     let is_pressed = Rc::new(Cell::new(false));
     let (pressed, left) = (is_pressed.clone(), is_pressed.clone());
     Button::new()
-        .on_event_with_config(listener::KeyDown, EventCallbackConfig { phases: Phases::TARGET }, move |_, key| {
-            if matches!(key.event.code, Code::Enter | Code::NumpadEnter | Code::Space) && !key.event.repeat {
+        .on_event_with_config(listener::KeyDown, EventCallbackConfig { phases: Phases::TARGET }, move |cx, key| {
+            let is_ours = matches!(key.event.code, Code::Enter | Code::NumpadEnter | Code::Space);
+            // Some keys are offered to every view when nobody wanted them.
+            if is_ours && !key.event.repeat && cx.window_state.is_focused(cx.target) {
                 pressed.set(true);
             }
             EventPropagation::Continue
@@ -107,6 +109,8 @@ mod tests {
         };
         use KeyState::{Down, Up};
         go(&mut window, field);
+        // Nobody wants this one, so it is offered to the button as well.
+        window.key_press(Key::Character(" ".into()), Code::Space, Modifiers::CONTROL);
         key(&mut window, Down, false);
         go(&mut window, button);
         assert_eq!([key(&mut window, Down, true), key(&mut window, Up, false)], [0, 0], "it went down elsewhere");
