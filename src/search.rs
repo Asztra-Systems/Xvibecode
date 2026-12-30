@@ -10,10 +10,11 @@ use floem::accesskit::Role;
 use floem::event::{Event, EventCallbackConfig, EventPropagation, Phases, RouteKind};
 use floem::prelude::*;
 use floem::text::{Attrs, AttrsList, FamilyOwned, FontWeight};
+use xvc_core::Rows;
 
 use crate::app::{App, Id, Place};
 use crate::disk;
-use crate::explorer::{ROW, Rows};
+use crate::explorer::ROW;
 use crate::theme::{self, icon_button, icons, semibold, shortened};
 use crate::walk::{End, Found, Line, MOST_LINES, Walk, inside};
 

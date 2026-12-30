@@ -14,6 +14,7 @@ mod layout;
 mod look;
 mod menu;
 mod palette;
+mod rows;
 mod start;
 mod text;
 mod work_area;
@@ -35,6 +36,7 @@ pub use look::{
 };
 pub use menu::{MENU_PADDING, MENU_RULE, menu, menu_rule};
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
+pub use rows::Rows;
 pub use start::{Begun, Graphics, begin, covering, run};
 pub use text::{blink_with_keyboard, end_undo_step, undo_by_place};
 pub use work_area::{Face, Mark, TabHost, drop_mark, held_label, held_tab, work_area};

@@ -7,10 +7,10 @@ use std::sync::Arc;
 use floem::accesskit::Role;
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::prelude::*;
+use xvc_core::Rows;
 
 use crate::app::{App, Id, background};
 use crate::disk;
-use crate::explorer::Rows;
 use crate::theme::{self, semibold, shortened};
 use crate::walk::{End, MOST_FILES, Walk, inside};
 

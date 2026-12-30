@@ -5,7 +5,6 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -15,7 +14,7 @@ use floem::event::{DragConfig, Event, EventCallbackConfig, EventPropagation, Pha
 use floem::kurbo::{Point, Rect, Vec2};
 use floem::prelude::*;
 use floem::ui_events::pointer::PointerButton;
-use xvc_core::PULL;
+use xvc_core::{PULL, Rows};
 
 use crate::app::{App, Closing, Id, Root, background, next_id};
 use crate::clip;
@@ -654,19 +653,6 @@ fn rows_below(
                 }
             }
         }
-    }
-}
-
-/// What a list shows, a few at a time.
-pub struct Rows<T>(pub Rc<Vec<T>>);
-
-impl<T: Clone> VirtualVector<T> for Rows<T> {
-    fn total_len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn slice(&self, range: Range<usize>) -> impl Iterator<Item = T> {
-        self.0[range].iter().cloned()
     }
 }
 

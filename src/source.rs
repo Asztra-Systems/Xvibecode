@@ -16,13 +16,13 @@ use floem::ui_events::pointer::PointerButton;
 use floem::views::editor::command::CommandExecuted;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::text::{SimpleStyling, WrapMethod};
-use xvc_core::scoped;
+use xvc_core::{Rows, scoped};
 
 use crate::app::{App, Id};
 use crate::diff::Between;
 use crate::disk;
 use crate::editor;
-use crate::explorer::{ROW, Rows};
+use crate::explorer::ROW;
 use crate::frame::Menu;
 use crate::git::{Change, Name, Status, What};
 use crate::repos::{Entry, Found, Repo, count};
