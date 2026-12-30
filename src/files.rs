@@ -727,22 +727,31 @@ mod tests {
             let own = PathBuf::from(std::env::var_os(own).unwrap());
             assert!(fence::check(&own.join("x.txt")).is_err(), "there is no fence");
         }
-        let (_folder, root) = folder();
-        // Where no test may write, but thrown away as well.
-        let program = std::env::current_exe().unwrap();
-        let outside = tempfile::tempdir_in(program.parent().unwrap()).unwrap();
-        let outside = fs::canonicalize(outside.path()).unwrap();
+        // Tests may write to all of the folder for temporary files, and even this program can
+        // be in there. So it runs this test again with a smaller fence around "one", and then
+        // "two" is a place outside that is thrown away as well.
+        const SMALLER: &str = "XVIBECODE_SMALLER_FENCE";
+        if std::env::var_os(SMALLER).is_none() {
+            let (_folder, root) = folder();
+            let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+            again.args(["--exact", "files::tests::no_test_changes_what_belongs_to_the_user"]);
+            let said = String::from_utf8(again.env(SMALLER, root.join("one")).output().unwrap().stdout).unwrap();
+            return assert!(said.contains("1 passed"), "{said}");
+        }
+        fence::start(SMALLER, "recycled").unwrap();
+        let root = fence::root().unwrap();
+        let outside = root.with_file_name("two");
         fs::write(outside.join("theirs.txt"), "theirs").unwrap();
         assert!(make(&outside, &outside, "new", Kind::Folder).is_err());
         assert!(rename(&outside, &outside.join("theirs.txt"), "new.txt").is_err());
         for how in [How::Copy, How::Move] {
-            let plan = plan(&[at(&root, "one/a.txt")], &outside, &outside, how).unwrap();
+            let plan = plan(&[root.join("a.txt")], &outside, &outside, how).unwrap();
             assert_eq!(carry_out(&plan, &Progress::default()).failed.len(), 1);
         }
-        let recycled = recycle(&[outside.join("theirs.txt"), at(&root, "one/a.txt")]);
+        let recycled = recycle(&[outside.join("theirs.txt"), root.join("a.txt")]);
         assert_eq!((recycled.gone.len(), recycled.failed.len()), (1, 1));
         assert_eq!(disk::list(&outside).unwrap().len(), 1);
-        let bin = fence::bin(&at(&root, "one/a.txt")).unwrap();
+        let bin = fence::bin(&root.join("a.txt")).unwrap();
         assert!(bin.starts_with(&root) && bin.join("0").join("a.txt").exists());
     }
 

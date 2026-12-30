@@ -108,11 +108,6 @@ mod tests {
     use super::*;
     use crate::{Expected, Older, WriteError, create_file, replace_file};
 
-    /// A folder that is thrown away as well, but is not where tests may write.
-    fn outside() -> tempfile::TempDir {
-        tempfile::tempdir_in(env::current_exe().unwrap().parent().unwrap()).unwrap()
-    }
-
     #[test]
     fn nothing_outside_the_folder_of_the_test_is_touched() {
         let folder = tempfile::tempdir().unwrap();
@@ -150,21 +145,35 @@ mod tests {
 
     #[test]
     fn everything_that_changes_a_file_asks_first() {
-        let (inside, outside) = (tempfile::tempdir().unwrap(), outside());
-        let (own, theirs) = (inside.path().join("own.txt"), outside.path().join("theirs.txt"));
+        // Tests may write to all of the folder for temporary files, and even this program can be in there. So it runs
+        // this test again with a smaller fence, and then there is a place outside that is thrown away as well.
+        const SMALLER: &str = "XVC_BASE_SMALLER_FENCE";
+        if env::var_os(SMALLER).is_none() {
+            let folder = tempfile::tempdir().unwrap();
+            let [inside, outside] = ["inside", "outside"].map(|name| folder.path().join(name));
+            fs::create_dir(&inside).and_then(|()| fs::create_dir(outside)).unwrap();
+            let mut again = std::process::Command::new(env::current_exe().unwrap());
+            again.args(["--exact", "fence::tests::everything_that_changes_a_file_asks_first"]).env(SMALLER, inside);
+            let said = String::from_utf8(again.output().unwrap().stdout).unwrap();
+            return assert!(said.contains("1 passed"), "{said}");
+        }
+        start(SMALLER, "bin").unwrap();
+        let inside = root().unwrap();
+        let outside = inside.with_file_name("outside");
+        let (own, theirs) = (inside.join("own.txt"), outside.join("theirs.txt"));
         fs::write(&own, "own").unwrap();
         fs::write(&theirs, "theirs").unwrap();
         let is_refused = |error: &io::Error| error.kind() == ErrorKind::PermissionDenied;
         let text = || [&b"new"[..]].into_iter();
         let said = replace_file(&theirs, text(), Expected::Anything);
         assert!(matches!(&said, Err(WriteError::Io(error)) if is_refused(error)), "{said:?}");
-        assert!(is_refused(&create_file(&outside.path().join("new.txt"), text()).unwrap_err()));
-        assert!(is_refused(&move_without_replacing(&own, &outside.path().join("new.txt")).unwrap_err()));
-        assert!(is_refused(&move_without_replacing(&theirs, &inside.path().join("new.txt")).unwrap_err()));
+        assert!(is_refused(&create_file(&outside.join("new.txt"), text()).unwrap_err()));
+        assert!(is_refused(&move_without_replacing(&own, &outside.join("new.txt")).unwrap_err()));
+        assert!(is_refused(&move_without_replacing(&theirs, &inside.join("new.txt")).unwrap_err()));
         let said = crate::recycle(&theirs, Older::Stay);
         assert!(matches!(&said, Err(Kept::Io(error)) if is_refused(error)), "{said:?}");
         assert_eq!((fs::read(&own).unwrap(), fs::read(&theirs).unwrap()), (b"own".to_vec(), b"theirs".to_vec()));
-        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(outside).unwrap().count(), 1);
     }
 
     #[test]
