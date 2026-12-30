@@ -419,9 +419,9 @@ fn a_file_that_is_renamed_during_a_save_is_saved_once_at_a_time() {
     test.rename_once_saved("left/app/src/main.rs", "left/app/src/other.rs");
     file.follow((file.path.get_untracked().with_file_name("other.rs"), file.root.get_untracked()));
     test.settle();
+    assert_eq!((file.trouble.get_untracked(), unsaved(&file)), (None, false));
     assert_eq!(test.disk("left/app/src/other.rs"), "ab// left\nfn main() {}\n");
     assert!(!test.path("left/app/src/main.rs").exists());
-    assert_eq!((file.trouble.get_untracked(), unsaved(&file)), (None, false));
     assert_eq!(*told.borrow(), [true, true], "both hear of it once all of it is on disk");
 }
 
@@ -686,7 +686,7 @@ fn undo_goes_back_step_by_step() {
     test.write("ab");
     test.key(Key::Named(NamedKey::End), Modifiers::default());
     test.write("cd");
-    std::thread::sleep(Duration::from_millis(1100));
+    test.window.advance_clock(Duration::from_millis(1100));
     test.write("e");
     let line = |file: &OpenFile| text(file).lines().next().unwrap().to_owned();
     assert_eq!(line(&file), "ab// leftcde");

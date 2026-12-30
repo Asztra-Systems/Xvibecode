@@ -29,7 +29,7 @@ pub use look::{
 };
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
 pub use start::{Begun, Graphics, begin, covering, run};
-pub use text::blink_with_keyboard;
+pub use text::{blink_with_keyboard, end_undo_step, undo_by_place};
 pub use work_area::{Face, Mark, TabHost, drop_mark, held_label, held_tab, work_area};
 
 /// A number that nothing else has got from here.

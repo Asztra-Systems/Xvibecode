@@ -4,19 +4,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use floem::kurbo::Vec2;
 use floem::prelude::*;
 use floem::text::FamilyOwned;
 use floem::views::editor::Editor;
-use floem::views::editor::actions::CommonAction;
 use floem::views::editor::command::CommandExecuted;
-use floem::views::editor::core::command::EditCommand;
 use floem::views::editor::core::cursor::{Cursor, CursorAffinity, CursorMode};
 use floem::views::editor::core::editor::EditType;
 use floem::views::editor::core::indent::{IndentStyle, auto_detect_indent_style};
-use floem::views::editor::core::register::Register;
 use floem::views::editor::core::selection::{SelRegion, Selection};
 use floem::views::editor::core::xi_rope::Rope;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
@@ -24,13 +21,12 @@ use floem::views::editor::text::{Document, SimpleStyling, WrapMethod};
 use floem::views::editor::text_document::TextDocument;
 use floem::views::text_editor::EditorCustomStyle;
 
+use xvc_core::{blink_with_keyboard, end_undo_step, undo_by_place};
+
 use crate::app::{App, Id, Place, background, next_id};
 use crate::disk::{self, Contents, Trouble};
 use crate::find::Find;
 use crate::theme;
-
-/// Typing after such a pause is undone by itself.
-const PAUSE: Duration = Duration::from_secs(1);
 
 type OnSaved = Box<dyn FnOnce(bool)>;
 
@@ -52,8 +48,6 @@ pub struct OpenFile {
     version: Cell<u64>,
     /// Counts the edits.
     pub revision: RwSignal<u64>,
-    /// Where the last edit left the caret, and when.
-    last_edit: Cell<(usize, Instant)>,
     /// The text is nowhere on disk.
     pub unsaved: RwSignal<bool>,
     pub trouble: RwSignal<Option<Trouble>>,
@@ -85,7 +79,6 @@ impl OpenFile {
             disk: RefCell::new(disk),
             version: Cell::default(),
             revision: scope.create_rw_signal(0),
-            last_edit: Cell::new((0, Instant::now())),
             unsaved: scope.create_rw_signal(false),
             trouble: scope.create_rw_signal(None),
             find: Find::new(scope, file.clone()),
@@ -102,10 +95,8 @@ impl OpenFile {
 
     fn follow_edits(self: &Rc<Self>) {
         let file = Rc::downgrade(self);
-        self.document().add_on_update(move |edit| {
+        self.document().add_on_update(move |_| {
             if let Some(file) = file.upgrade() {
-                let caret = edit.editor.map_or(usize::MAX, caret_of);
-                file.last_edit.set((caret, Instant::now()));
                 file.revision.update(|revision| *revision += 1);
                 file.compare();
             }
@@ -409,11 +400,10 @@ impl OpenFile {
         let (start, end, replacement) = difference(&old, &new);
         let (selected, top) = (self.selected().unwrap_or_default(), editor.viewport.get_untracked().origin().to_vec2());
         // Made in the editor, the edit knows where it was when it is undone.
-        end_undo_step(&editor, &self.document());
+        end_undo_step(&editor);
         self.select(start, end);
         self.document().receive_char(&editor, replacement);
-        // Another kind of edit has to follow, or typing would join this one.
-        self.last_edit.set((usize::MAX, Instant::now()));
+        end_undo_step(&editor);
         let moved = |offset: usize| match offset {
             _ if offset <= start => offset,
             _ if offset >= end => offset - (end - start) + replacement.len(),
@@ -484,7 +474,7 @@ impl OpenFile {
         for region in selection.regions() {
             after.add_region(SelRegion::new(moved(region.start), moved(region.end), region.affinity, None));
         }
-        end_undo_step(editor, &self.document());
+        end_undo_step(editor);
         let places =
             edits.iter().map(|(at, gone, new)| (Selection::region(*at, at + gone, CursorAffinity::Backward), *new));
         self.document().edit(&mut places.collect::<Vec<_>>().into_iter(), EditType::Indent);
@@ -543,19 +533,6 @@ fn difference<'a>(old: &str, new: &'a str) -> (usize, usize, &'a str) {
     (start, old.len() - after, &new[start..new.len() - after])
 }
 
-/// Floem joins everything typed into one step until another kind of edit comes.
-/// Leaving the insert mode of a modal editor ends the step. Done to a copy of
-/// the cursor it does nothing else.
-fn end_undo_step(editor: &Editor, document: &TextDocument) {
-    let mut cursor = editor.cursor.get_untracked();
-    cursor.mode = CursorMode::Insert(Selection::caret(cursor.offset(), CursorAffinity::Forward));
-    document.do_edit(editor, &mut cursor, &EditCommand::NormalMode, true, &mut Register::default(), false);
-}
-
-fn caret_of(editor: &Editor) -> usize {
-    editor.cursor.with_untracked(|cursor| cursor.offset())
-}
-
 /// The keys of an editor are known by small letters. Shift and Caps Lock make them large.
 pub fn in_small_letters(pressed: &KeypressKey) -> KeypressKey {
     let mut pressed = pressed.clone();
@@ -589,14 +566,8 @@ pub fn colored(app: App, style: EditorCustomStyle) -> EditorCustomStyle {
 pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     let (keys, typed) = (KeypressMap::default(), file.clone());
     let editor = TextEditor::with_key_handler("", move |editor, pressed: &KeypressKey| {
-        // This is asked before the key does anything.
-        let (caret, at) = typed.last_edit.get();
-        let now = editor.get_untracked();
-        if caret_of(&now) != caret || at.elapsed() > PAUSE {
-            end_undo_step(&now, &typed.document());
-        }
         if pressed.key == Key::Named(NamedKey::Tab) && (pressed.modifiers - Modifiers::SHIFT).is_empty() {
-            typed.indent(&now, pressed.modifiers.shift());
+            typed.indent(&editor.get_untracked(), pressed.modifiers.shift());
             return CommandExecuted::Yes;
         }
         keys.handle_keypress(editor, &in_small_letters(pressed))
@@ -614,9 +585,10 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
             .smart_tab(true)
     });
     file.editor.replace(Some(editor.editor().clone()));
+    undo_by_place(editor.editor());
     editor.editor().cx.get().enter(|| file.hold_scroll(editor.editor()));
     let (id, focused, path) = (file.id, editor.editor().editor_view_id, file.path);
-    xvc_core::blink_with_keyboard(editor)
+    blink_with_keyboard(editor)
         .on_event_cont(listener::FocusGained, move |_, _| {
             if let Some(view) = focused.get_untracked() {
                 app.has_keyboard(id, view);
