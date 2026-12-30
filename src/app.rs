@@ -36,7 +36,7 @@ use crate::theme::{self, Accent, Colors, Weight};
 use crate::watch::Watch;
 
 /// A group of tabs has room for a tab and a few lines below it.
-const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true, may_split: true };
+const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true };
 
 /// Run `work` on a thread of its own and `done` with the result on this one.
 /// If `scope` has ended by then, the result is dropped.

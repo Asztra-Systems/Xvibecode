@@ -194,7 +194,7 @@ Drag a tab by its name.
 
 - **Along a row of tabs**, a line shows where it goes. Rows with more tabs than fit scroll while you hold it there.
 - **To the middle of a group**, it joins that group.
-- **To an edge of a group**, the group is split. At the left or right border of the work area, the tab takes the whole height.
+- **To an edge of a group**, the group is split. At the left or right border of the work area, the tab takes the whole height, or all of it above the bottom while that is shown.
 - **To the bottom border**, it opens the bottom, if that is empty or hidden.
 
 What is colored is where the tab will be, at the size it will have. **Esc**, or letting go anywhere else, puts it back. A group without tabs closes by itself, and its neighbor takes the space. A split that would leave too little room is not offered.

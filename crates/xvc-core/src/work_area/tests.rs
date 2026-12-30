@@ -17,7 +17,7 @@ use crate::dock::Move;
 use crate::layout::{Rules, Side, Target};
 use crate::palette::rgb;
 
-const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true, may_split: true };
+const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true };
 const RED: Color = rgb(0xff0000);
 
 fn memo<T: PartialEq + 'static>(value: impl Fn() -> T + 'static) -> Memo<T> {
@@ -396,26 +396,6 @@ fn a_program_that_refuses_to_close_a_tab_keeps_everything() {
     test.click(test.close_button(3));
     test.middle_click(test.name(1));
     assert_eq!((test.host.asked.get_untracked().len(), test.layout()), (2, before));
-}
-
-#[test]
-fn without_splits_there_is_never_a_second_group() {
-    let mut test = Test::new(Rules { may_split: false, ..RULES }, &[1, 2, 3], Labels::new);
-    let sides = Side::ALL.map(|side| test.side(1, Some(side)));
-    for at in sides.into_iter().chain([Point::new(4.0, 350.0), Point::new(500.0, 696.0)]) {
-        test.pull(1, at);
-        assert_eq!(test.dock().held(), Some(1));
-        assert_eq!(test.dock().aim(Some(1), at), None);
-        test.drop(at);
-        assert_eq!(test.layout().groups().len(), 1);
-    }
-    let all = test.group(1);
-    assert_eq!(
-        test.dock().moves(2),
-        [(Move::Before, Target::In(all, 0)), (Move::After, Target::In(all, 3))],
-        "only along the row"
-    );
-    assert_eq!(test.dock().aim(None, sides[0]).map(|(target, _)| target), Some(Target::In(all, usize::MAX)));
 }
 
 #[test]

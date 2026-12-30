@@ -286,7 +286,7 @@ impl Dock {
 mod tests {
     use super::*;
 
-    const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true, may_split: true };
+    const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true };
 
     #[test]
     fn what_is_opened_behind_the_others_changes_nothing_that_is_shown() {

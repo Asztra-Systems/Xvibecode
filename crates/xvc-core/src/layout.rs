@@ -21,8 +21,6 @@ pub struct Rules {
     pub least: Size,
     /// Whether there can be groups below all others, which can be hidden.
     pub has_bottom: bool,
-    /// Without this all tabs are in one group, so there is no bottom either.
-    pub may_split: bool,
 }
 
 /// How high the groups at the bottom are until someone drags their divider.
@@ -265,7 +263,6 @@ pub struct Layout {
 
 impl Layout {
     pub(crate) fn new(rules: Rules) -> Self {
-        let rules = Rules { has_bottom: rules.has_bottom && rules.may_split, ..rules };
         let first = GroupKey(1);
         let main = Node::Group(Group::new(first, Vec::new()));
         Self { rules, main, bottom: None, is_bottom_shown: false, share: None, recent: vec![first], last: 1 }
@@ -421,11 +418,7 @@ impl Layout {
     }
 
     fn allows(&self, target: Target) -> bool {
-        match target {
-            Target::In(..) => true,
-            Target::Around(Side::Below) => self.rules.has_bottom,
-            Target::Beside(..) | Target::Around(_) => self.rules.may_split,
-        }
+        self.rules.has_bottom || target != Target::Around(Side::Below)
     }
 
     /// Put a tab somewhere, and take it from where it was. It comes to the front.
@@ -707,9 +700,7 @@ impl Layout {
             layout.show(used);
         }
         // A program that allows more can have written it.
-        if !layout.rules.may_split {
-            layout.reset(|_| false);
-        } else if !layout.rules.has_bottom && layout.has_bottom() {
+        if !layout.rules.has_bottom && layout.has_bottom() {
             let (front, used) = (layout.main_in_use().front, layout.in_use().front);
             let is_below = |tab: &Key| layout.group_of(*tab).is_some_and(|group| layout.is_at_bottom(group.key));
             let below: Vec<_> = layout.tabs().into_iter().filter(is_below).collect();
@@ -726,7 +717,7 @@ mod tests {
 
     const SIZE: Size = Size::new(1400.0, 900.0);
     const LEAST: Size = Size::new(180.0, 120.0);
-    const RULES: Rules = Rules { least: LEAST, has_bottom: true, may_split: true };
+    const RULES: Rules = Rules { least: LEAST, has_bottom: true };
 
     /// Tabs 101 and up, all in one group.
     fn with_tabs(count: u64) -> Layout {
@@ -1031,8 +1022,6 @@ mod tests {
             layout.show(front);
             layout.show_bottom(is_shown);
             let text = layout.write(|tab| Some(tab.to_string()));
-            let flat = Layout::new(Rules { may_split: false, ..RULES }).read(&text, known).unwrap();
-            assert_eq!((rows(&flat), flat.in_use().front), (vec![vec![101, 102, 103, 104, 105]], Some(front)));
             let above = Layout::new(Rules { has_bottom: false, ..RULES }).read(&text, known).unwrap();
             let mut tabs = above.tabs();
             tabs.sort();
@@ -1051,35 +1040,23 @@ mod tests {
 
     #[test]
     fn nothing_goes_where_the_rules_do_not_allow_it() {
-        for rules in [Rules { may_split: false, ..RULES }, Rules { has_bottom: false, ..RULES }] {
-            let mut layout = Layout::new(rules);
-            for tab in 101..104 {
-                layout.put(tab, layout.at_bottom());
-            }
-            let (all, before) = (of(&layout, 101), layout.clone());
-            assert_eq!(rows(&layout), [[101, 102, 103]]);
-            let is_allowed = |target| match target {
-                Target::In(..) => true,
-                Target::Beside(..) => rules.may_split,
-                Target::Around(side) => rules.may_split && side != Side::Below,
-            };
-            for (x, y) in (0..1400).step_by(20).flat_map(|x| (0..900).step_by(10).map(move |y| (x, y))) {
-                for tab in [101, Key::MAX] {
-                    let target = layout.target(tab, Point::new(f64::from(x), f64::from(y)), SIZE, |_| Vec::new());
-                    assert!(target.is_none_or(is_allowed), "{target:?}");
-                }
-            }
-            let targets = Side::ALL.into_iter().flat_map(|side| [Target::Beside(all, side), Target::Around(side)]);
-            for target in targets.filter(|target| !is_allowed(*target)) {
-                layout.put(103, target);
-                assert_eq!(layout, before, "{target:?}");
-            }
-            layout.reset(|tab| tab == 102);
-            assert_eq!(rows(&layout), [[101, 102, 103]]);
+        let mut layout = Layout::new(Rules { has_bottom: false, ..RULES });
+        for tab in 101..104 {
+            layout.put(tab, layout.at_bottom());
         }
-        // Without a bottom, the sides go down to the corners.
-        let mut layout = with_tabs(3);
-        layout.rules.has_bottom = false;
+        let (before, below) = (layout.clone(), Target::Around(Side::Below));
+        assert_eq!(rows(&layout), [[101, 102, 103]]);
+        for (x, y) in (0..1400).step_by(20).flat_map(|x| (0..900).step_by(10).map(move |y| (x, y))) {
+            for tab in [101, Key::MAX] {
+                let target = layout.target(tab, Point::new(f64::from(x), f64::from(y)), SIZE, |_| Vec::new());
+                assert_ne!(target, Some(below));
+            }
+        }
+        layout.put(103, below);
+        assert_eq!(layout, before);
+        layout.reset(|tab| tab == 102);
+        assert_eq!(rows(&layout), [[101, 102, 103]]);
+        // The sides go down to the corners then.
         layout.put(103, Target::Beside(of(&layout, 101), Side::Right));
         let corner = layout.target(101, Point::new(5.0, 895.0), SIZE, |_| Vec::new());
         assert_eq!(corner, Some(Target::Around(Side::Left)));
