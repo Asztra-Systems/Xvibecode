@@ -47,6 +47,10 @@ pub trait TabHost: Copy + 'static {
     /// Someone clicked on a tab. Nothing has happened yet: [`Dock::show`] brings it to the front.
     fn choose(self, tab: Key);
 
+    /// A tab was dropped and is about to come to the front somewhere. Nothing has happened yet, so
+    /// a program that leads back to where one was can remember that now.
+    fn leave_for(self, _tab: Key) {}
+
     /// A tab was dropped somewhere and is in front there. It gets the keyboard now.
     fn focus(self, tab: Key);
 
@@ -371,6 +375,7 @@ fn drop_held<H: TabHost>(host: H) {
     match dock.held.get_untracked() {
         Some(Held { tab, aim: Some((target, _)), .. }) => {
             dock.held.set(None);
+            host.leave_for(tab);
             dock.put(tab, target);
             host.focus(tab);
         }

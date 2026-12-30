@@ -48,6 +48,8 @@ struct Labels {
     keyboard: RwSignal<Option<ViewId>>,
     returned: RwSignal<usize>,
     standing_out: RwSignal<Option<GroupKey>>,
+    /// What was in front as a tab was about to be dropped.
+    left: RwSignal<Vec<(Key, Vec<Key>)>>,
 }
 
 impl Labels {
@@ -59,6 +61,7 @@ impl Labels {
             keyboard: RwSignal::new(None),
             returned: RwSignal::new(0),
             standing_out: RwSignal::new(None),
+            left: RwSignal::new(Vec::new()),
         }
     }
 
@@ -103,6 +106,10 @@ impl TabHost for Labels {
     fn choose(self, tab: Key) {
         self.dock.show(tab);
         self.focus(tab);
+    }
+
+    fn leave_for(self, tab: Key) {
+        self.left.update(|left| left.push((tab, self.dock.layout.with_untracked(Layout::in_front))));
     }
 
     fn focus(self, tab: Key) {
@@ -497,6 +504,25 @@ fn whatever_ends_the_hold_of_a_divider_gives_the_keyboard_back() {
         assert_eq!(test.host.returned.get_untracked(), count + 1);
         assert!(test.window.is_focused(keyboard), "{count}");
     }
+}
+
+#[test]
+fn a_program_knows_what_is_in_front_before_a_tab_is_dropped() {
+    let mut test = Test::new(RULES, &[1, 2, 3], Labels::new);
+    test.dock().put(3, Target::Beside(test.group(1), Side::Right));
+    test.settle();
+    let at = test.side(3, None);
+    test.pull(1, at);
+    assert_eq!(test.host.left.get_untracked(), []);
+    test.drop(at);
+    assert_eq!((test.host.left.get_untracked(), test.layout().in_front()), (vec![(1, vec![2, 3])], vec![2, 1]));
+    // One that stays where it is leaves nothing.
+    test.pull(2, at);
+    test.dock().cancel();
+    test.drop(at);
+    test.pull(2, Point::new(-20.0, 300.0));
+    test.drop(Point::new(-20.0, 300.0));
+    assert_eq!(test.host.left.get_untracked().len(), 1);
 }
 
 #[test]
