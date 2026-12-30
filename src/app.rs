@@ -271,8 +271,12 @@ impl App {
         app
     }
 
+    /// Give the keyboard back to what had it last. What has come up over that keeps it.
     pub fn return_keyboard(self) {
-        if let Some(view) = self.keyboard.get_untracked().filter(ViewId::is_valid) {
+        let is_covered = self.question.with_untracked(Option::is_some)
+            || self.menu.with_untracked(Option::is_some)
+            || self.quick.is_open.get_untracked();
+        if let Some(view) = self.keyboard.get_untracked().filter(|view| !is_covered && view.is_valid()) {
             view.request_focus();
         }
     }

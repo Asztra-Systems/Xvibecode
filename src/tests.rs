@@ -1501,6 +1501,59 @@ fn a_grip_moves_with_the_arrow_keys_and_a_press_leaves_the_keyboard_alone() {
     }
 }
 
+#[test]
+fn what_comes_up_while_something_is_held_keeps_the_keyboard() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.settle();
+    test.write("R");
+    let hold = |test: &mut Test, from: Point, to: Point| {
+        test.window.pointer_down(from.x, from.y);
+        for step in 1..=4 {
+            let at = from.lerp(to, f64::from(step) / 4.0);
+            test.window.pointer_move(at.x, at.y);
+        }
+        test.settle();
+    };
+    let (beside, nowhere) = (Vec2::new(-2.0, 60.0), Point::new(500.0, 20.0));
+    let [explorer, divider] = [left.id, right.id].map(|tab| test.place(tab).origin() + beside);
+    // A question comes up by itself as well, as when a file is in the way of another.
+    let come_up: [fn(&Test); 3] = [
+        |test| assert!(!test.app.close(Closing::Window)),
+        |test| test.app.open_move_menu(),
+        |test| test.app.quick.open(test.app),
+    ];
+    let tab = test.name_of(left.id);
+    for (what, from, to) in
+        [("the explorer", explorer, explorer), ("a divider", divider, divider), ("a tab", tab, nowhere)]
+    {
+        for (name, come_up) in ["a question", "the menu", "the search for a file"].into_iter().zip(come_up) {
+            hold(&mut test, from, to);
+            come_up(&test);
+            test.settle();
+            test.window.pointer_up(to.x, to.y);
+            test.settle();
+            test.write("x");
+            assert_eq!(text(&right), "R// right\nfn main() {}\n", "{name}, {what}");
+            test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+            test.write("y");
+            assert_eq!(text(&right), "Ry// right\nfn main() {}\n", "{name}, {what}: it has the keyboard again");
+            test.key(Key::Named(NamedKey::Backspace), Modifiers::default());
+        }
+    }
+    // A file in the explorer. Enter is the answer.
+    let from = test.app.tree.point_of(&test.root("left/app").path.join("notes é ✓.txt"));
+    hold(&mut test, from, nowhere);
+    assert!(!test.app.close(Closing::Tab(right.id)));
+    test.settle();
+    test.window.pointer_up(nowhere.x, nowhere.y);
+    test.settle();
+    test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    assert_eq!((test.is_asked(), test.disk("right/app/src/main.rs").as_str()), (false, "R// right\nfn main() {}\n"));
+}
+
 /// This view and all that are in it.
 fn views(view: ViewId) -> usize {
     1 + view.children().into_iter().map(views).sum::<usize>()
