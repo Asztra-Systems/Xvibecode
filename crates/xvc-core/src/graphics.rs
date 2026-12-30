@@ -4,10 +4,10 @@
 //! installed, for every graphics card, and then draws with the first. That takes about
 //! 200 MB and a third of a second for the same picture as OpenGL alone. So OpenGL is asked
 //! for where it can do all that Floem needs. Where it cannot, wgpu chooses among all of them,
-//! and without any graphics card the processor draws. It also does where OpenGL seemed fine
-//! and then has no picture for the window.
+//! and where there is no answer, among the others. Without any graphics card the processor
+//! draws. It also does where OpenGL seemed fine and then has no picture for the window.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 use std::{env, ptr, thread};
 
@@ -48,13 +48,23 @@ fn opengl_will_do() -> bool {
     })
 }
 
+/// What wgpu is to choose from. A driver for OpenGL that has not answered is not asked again,
+/// as the window would then wait for it.
+fn choice(answer: Result<bool, RecvTimeoutError>) -> Option<&'static str> {
+    match answer {
+        Ok(true) => Some("gl"),
+        Err(RecvTimeoutError::Timeout) => Some("vulkan,dx12"),
+        Ok(false) | Err(RecvTimeoutError::Disconnected) => None,
+    }
+}
+
 /// To be called right before the window asks for the graphics card. Nothing that is started
 /// later inherits the choice.
 #[allow(unsafe_code)]
 pub fn prefer_opengl(answer: Answer) {
-    if answer.is_some_and(|answered| answered.recv_timeout(PATIENCE) == Ok(true)) {
+    if let Some(choice) = answer.and_then(|answered| choice(answered.recv_timeout(PATIENCE))) {
         // SAFETY: on Windows other threads may read the environment while it changes.
-        unsafe { env::set_var(CHOICE, "gl") };
+        unsafe { env::set_var(CHOICE, choice) };
         // SAFETY: as above.
         Timer::after(Duration::ZERO, || unsafe { env::remove_var(CHOICE) });
     }
@@ -103,6 +113,14 @@ mod tests {
     use windows_sys::Win32::Graphics::OpenGL::SwapBuffers;
 
     use super::*;
+
+    #[test]
+    fn a_driver_for_opengl_that_does_not_answer_is_not_asked_again() {
+        let chosen = |answer| choice(answer).map(Backends::from_comma_list);
+        assert_eq!(chosen(Ok(true)), Some(Backends::GL));
+        assert_eq!(chosen(Ok(false)), None);
+        assert_eq!(chosen(Err(RecvTimeoutError::Timeout)), Some(Backends::VULKAN | Backends::DX12));
+    }
 
     #[test]
     #[allow(unsafe_code)]
