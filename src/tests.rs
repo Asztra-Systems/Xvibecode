@@ -23,11 +23,11 @@ use floem::views::editor::core::cursor::{Cursor, CursorAffinity, CursorMode};
 use floem::views::editor::core::selection::{SelRegion, Selection};
 use floem::window::Theme;
 use tempfile::TempDir;
+use xvc_core::{GroupKey, Layout, Side, Target};
 
 use crate::app::{App, Closing, Question, Root, Shown};
 use crate::disk::{self, Trouble};
 use crate::editor::OpenFile;
-use crate::layout::{GroupKey, Layout, Side, Target};
 use crate::prefs::Prefs;
 use crate::terminal::{State, Terminal, shells};
 use crate::theme::ACCENTS;
@@ -186,13 +186,7 @@ impl Test {
 
     /// Where the name of a tab is.
     fn name_of(&self, tab: u64) -> Point {
-        let key = self.group(tab);
-        let at = self
-            .app
-            .layout
-            .with_untracked(|layout| layout.group(key).unwrap().tabs.iter().position(|other| *other == tab).unwrap());
-        let row = self.app.rows.with_untracked(|rows| rows[&key]);
-        let place = row.children()[at].visual_rect();
+        let place = self.app.tab_view(tab).expect("a tab").visual_rect();
         Point::new(place.x0 + 30.0, place.center().y)
     }
 
@@ -1566,8 +1560,7 @@ fn a_tab_that_can_be_held_no_longer_is_let_go_of() {
     let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
     let side = test.side(right.id, Side::Right);
     test.pull(left.id, side);
-    let row = test.app.rows.with_untracked(|rows| rows[&test.group(left.id)]);
-    row.children()[0].release_pointer_capture(PointerId::PRIMARY);
+    test.app.tab_view(left.id).unwrap().release_pointer_capture(PointerId::PRIMARY);
     test.settle();
     test.window.pointer_move(side.x + 1.0, side.y);
     assert_eq!(test.app.held(), None, "something else has the pointer");
@@ -1600,8 +1593,7 @@ fn a_press_that_shakes_is_no_drag() {
     test.settle();
     assert_eq!((test.app.current.get_untracked(), test.above()), (Some(left.id), vec![left.id, right.id]));
     // The button that closes a tab does not pull it, and does nothing if one leaves it.
-    let row = test.app.rows.with_untracked(|rows| rows[&test.group(left.id)]);
-    let close = row.children()[0].visual_rect();
+    let close = test.app.tab_view(left.id).unwrap().visual_rect();
     let close = Point::new(close.x1 - 14.0, close.center().y);
     test.window.pointer_down(close.x, close.y);
     for step in 1..=5 {
@@ -1718,8 +1710,11 @@ fn a_workspace_opens_again_where_it_was_and_starts_nothing() {
     test.app.move_tab(shell.id, Target::Beside(test.group(right.id), Side::Below));
     test.app.move_tab(gone.id, Target::Around(Side::Below));
     test.settle();
-    let divider = test.app.places.get_untracked().dividers.into_iter().find(|divider| divider.is_row).unwrap();
-    test.app.layout.update(|layout| layout.resize(&divider, Point::new(300.0, 0.0)));
+    let divider = test.place(left.id);
+    let (x, y) = (divider.x1 + 4.0, divider.center().y);
+    test.window.pointer_down(x, y);
+    test.window.pointer_move(x - 60.0, y);
+    test.window.pointer_up(x - 60.0, y);
     test.app.show(left.id);
     test.settle();
     let places = [left.id, right.id].map(|tab| test.place(tab));

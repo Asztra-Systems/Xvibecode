@@ -8,12 +8,12 @@ use std::time::Duration;
 
 use floem::kurbo::{Point, Rect};
 use floem::prelude::*;
+use xvc_core::Target;
 
 use crate::app::{App, background};
 use crate::disk::{self, Kind};
 use crate::explorer::{ROW, Spot};
 use crate::files::How;
-use crate::layout::Target;
 
 /// How often the tree is moved on while something is held at its edge.
 const TICK: Duration = Duration::from_millis(40);

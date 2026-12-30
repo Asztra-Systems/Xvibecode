@@ -11,18 +11,15 @@ use floem::prelude::*;
 use floem::style::FocusScope;
 use floem::text::FontWeight;
 use floem::view::AnyView;
-use xvc_core::grip;
+use xvc_core::{Dock, Face, GroupKey, Mark, Side, TabHost, Target, drop_mark, grip, held_label, held_tab, work_area};
 
 use crate::app::{App, Ask, Choice, Closing, Id, Launch, Question, Shown, Tab as Open};
 use crate::disk::{self, Kind, Trouble};
-use crate::dock::Dock;
 use crate::drag::{self, Aim, Held, To};
 use crate::editor::{self, OpenFile};
 use crate::frame::Menu;
-use crate::layout::{GroupKey, Side, Target};
 use crate::terminal::{State, Terminal};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, row_button, semibold, shortened};
-use crate::work_area::{Face, Mark, TabHost, drop_mark, held_label, held_tab, work_area};
 use crate::{arrange, diff, explorer, find, frame, keys, quick, screen, search, source};
 
 /// How wide the explorer is at first, at least and at most.

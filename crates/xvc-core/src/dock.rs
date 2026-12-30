@@ -9,13 +9,13 @@ use floem::kurbo::{Point, Rect, Size};
 use floem::prelude::*;
 use floem::reactive::Trigger;
 
-use crate::layout::{GroupKey, Key, Layout, Places, Side, Target};
-use crate::theme::STRIP;
+use crate::layout::{GroupKey, Key, Layout, Places, Rules, Side, Target};
+use crate::look::STRIP;
 
 /// Stands for something that has no tab yet.
 const NO_TAB: Key = Key::MAX;
 /// How wide the line is between two tabs that something goes to.
-pub const LINE: f64 = 2.0;
+pub(crate) const LINE: f64 = 2.0;
 /// How long the tabs at the pointer are looked at before the next ones come into view.
 const PAUSE: Duration = Duration::from_millis(120);
 
@@ -36,7 +36,7 @@ pub enum Move {
 
 /// A tab that is held.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Held {
+pub(crate) struct Held {
     pub tab: Key,
     /// The pointer, in the window.
     pub at: Point,
@@ -44,27 +44,28 @@ pub struct Held {
     pub aim: Option<(Target, Rect)>,
 }
 
-/// All of it is signals, so it is handed around by copying.
+/// Where the tabs of a window are. All of it is signals, so it is handed around by copying.
 #[derive(Clone, Copy)]
 pub struct Dock {
+    /// The groups and what is in them, to look at.
     pub layout: RwSignal<Layout>,
     /// Where everything goes in the work area.
     pub places: Memo<Places>,
     /// The tab that is in use.
     pub current: Memo<Option<Key>>,
-    /// The view of the work area, and its size.
+    /// The view of the work area.
     pub work: RwSignal<Option<ViewId>>,
-    pub area: RwSignal<Size>,
+    pub(crate) area: RwSignal<Size>,
     /// The row of tabs of each group.
-    pub rows: RwSignal<HashMap<GroupKey, ViewId>>,
-    pub held: RwSignal<Option<Held>>,
+    pub(crate) rows: RwSignal<HashMap<GroupKey, ViewId>>,
+    pub(crate) held: RwSignal<Option<Held>>,
     /// A tab was let go of and stays where it is.
-    pub let_go: Trigger,
+    pub(crate) let_go: Trigger,
 }
 
 impl Dock {
-    pub fn new(scope: Scope) -> Self {
-        let (layout, area) = (scope.create_rw_signal(Layout::new()), scope.create_rw_signal(Size::ZERO));
+    pub fn new(scope: Scope, rules: Rules) -> Self {
+        let (layout, area) = (scope.create_rw_signal(Layout::new(rules)), scope.create_rw_signal(Size::ZERO));
         Self {
             layout,
             places: scope.create_memo(move |_| layout.with(|layout| layout.places(area.get()))),
@@ -77,8 +78,8 @@ impl Dock {
         }
     }
 
-    /// Give a new tab a place. If that group is gone by now, it goes to the bottom. Without
-    /// `in_front`, all that is shown stays.
+    /// Give a new tab a place. If it cannot be there, as that group is gone by now, it goes to
+    /// the bottom or else to the others. Without `in_front`, all that is shown stays.
     pub fn add(self, tab: Key, to: Target, in_front: bool) {
         self.layout.update(|layout| {
             let used = layout.in_use().front;
@@ -95,9 +96,14 @@ impl Dock {
         });
     }
 
-    /// Move a tab, and bring it to the front there.
+    /// Move a tab, and bring it to the front there. It stays if it cannot be there.
     pub fn put(self, tab: Key, to: Target) {
         self.layout.update(|layout| layout.put(tab, to));
+    }
+
+    /// Have a new tab where an old one was, also in the order in which they were used.
+    pub fn swap(self, old: Key, new: Key) {
+        self.layout.update(|layout| layout.swap(old, new));
     }
 
     /// Bring a tab to the front of its group, which is in use from now on.
@@ -129,16 +135,16 @@ impl Dock {
             let splits = Side::ALL.map(|side| (Move::Split(side), Target::Beside(key, side)));
             let next = |side| Some((Move::Into(side), Target::In(places.next_to(key, side)?, usize::MAX)));
             let across = if layout.is_at_bottom(key) {
-                (Move::Up, Target::In(layout.main_in_use().key, usize::MAX))
+                Some((Move::Up, Target::In(layout.main_in_use().key, usize::MAX)))
             } else {
-                (Move::Down, layout.at_bottom())
+                layout.rules().has_bottom.then(|| (Move::Down, layout.at_bottom()))
             };
             let at = group.tabs.iter().position(|other| *other == tab).expect("just found");
             let before = (at > 0).then(|| (Move::Before, Target::In(key, at - 1)));
             let after = (at + 1 < group.tabs.len()).then(|| (Move::After, Target::In(key, at + 2)));
             let has_room = |(_, target): &(Move, Target)| layout.preview(tab, *target, size).is_some();
             let splits = splits.into_iter().filter(has_room);
-            splits.chain(Side::ALL.into_iter().filter_map(next)).chain([across]).chain(before).chain(after).collect()
+            splits.chain(Side::ALL.into_iter().filter_map(next)).chain(across).chain(before).chain(after).collect()
         })
     }
 
@@ -174,9 +180,9 @@ impl Dock {
     }
 
     /// The names in such a text, or nothing if it cannot be read.
-    pub fn names(text: &str) -> Option<Vec<String>> {
+    pub fn names(self, text: &str) -> Option<Vec<String>> {
         let mut names = Vec::new();
-        Layout::read(text, |name| {
+        Layout::read(self.layout.with_untracked(Layout::rules), text, |name| {
             names.push(name.into());
             None
         })?;
@@ -184,15 +190,25 @@ impl Dock {
     }
 
     /// Arrange everything as it was written down. `key` finds a tab by its name, or makes it, and
-    /// all of them are found before anything changes. What it does not find is left out. Whether
-    /// the text could be read. If not, everything stays.
+    /// all of them are found before anything changes. What it does not find is left out, and a tab
+    /// that is not in the text has no place any more. Whether the text could be read. If not,
+    /// everything stays.
     pub fn read(self, text: &str, key: impl FnMut(&str) -> Option<Key>) -> bool {
-        let layout = Layout::read(text, key);
+        let layout = Layout::read(self.layout.with_untracked(Layout::rules), text, key);
         let is_read = layout.is_some();
         if let Some(layout) = layout {
             self.layout.set(layout);
         }
         is_read
+    }
+
+    /// The view of a tab in its row.
+    pub fn tab_view(self, tab: Key) -> Option<ViewId> {
+        let (group, at) = self.layout.with_untracked(|layout| {
+            let group = layout.group_of(tab)?;
+            Some((group.key, group.tabs.iter().position(|other| *other == tab)?))
+        })?;
+        self.rows.with_untracked(|rows| rows.get(&group)?.children().get(at).copied())
     }
 
     // A tab that is held
@@ -203,7 +219,7 @@ impl Dock {
     }
 
     /// It is held at this point of the window.
-    pub fn hold(self, tab: Key, at: Point) {
+    pub(crate) fn hold(self, tab: Key, at: Point) {
         let before = self.held.get_untracked().and_then(|held| held.aim);
         let aim = self.aim(Some(tab), at);
         self.held.set(Some(Held { tab, at, aim }));
@@ -267,9 +283,11 @@ impl Dock {
 mod tests {
     use super::*;
 
+    const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true, may_split: true };
+
     #[test]
     fn what_is_opened_behind_the_others_changes_nothing_that_is_shown() {
-        let dock = Dock::new(Scope::new());
+        let dock = Dock::new(Scope::new(), RULES);
         let main = Target::In(dock.layout.with_untracked(|layout| layout.in_use().key), usize::MAX);
         dock.add(1, main, true);
         dock.add(2, Target::Around(Side::Below), true);

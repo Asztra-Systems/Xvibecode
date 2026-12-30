@@ -14,12 +14,12 @@ use floem::prelude::*;
 use floem::style::Style;
 use floem::ui_events::pointer::PointerButton;
 use floem::view::AnyView;
-use xvc_core::{
-    CLOSE_ICON, PULL, STRIP, focus_ring, grip, icon, outline, palette, pane, raised, scoped, semibold, shortened, tip,
-};
 
 use crate::dock::{Dock, Held, LINE};
+use crate::grip::grip;
 use crate::layout::{GroupKey, Key, Layout};
+use crate::look::{CLOSE_ICON, PULL, STRIP, focus_ring, icon, outline, pane, raised, scoped, semibold, shortened, tip};
+use crate::palette::palette;
 
 /// The program, as its work area sees it. It is asked what a tab is, and told what someone wants
 /// done to it. Every tab in the dock has to be one that it knows.

@@ -3,26 +3,32 @@
 //! It knows how a window starts and how what is open is arranged in it. What that is, a
 //! program says itself.
 
+mod dock;
 mod fonts;
 #[cfg(windows)]
 mod graphics;
 mod grip;
+mod layout;
 mod look;
 mod palette;
 mod start;
+mod work_area;
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use floem::prelude::*;
 use floem::settle::PendingWork;
 
+pub use dock::{Dock, Move};
 pub use fonts::{CODE, INTERFACE, register_fonts};
 pub use grip::grip;
+pub use layout::{Divider, Group, GroupKey, Key, Layout, Places, Rules, Side, Target};
 pub use look::{
     CLOSE_ICON, GAP, PULL, STRIP, focus_ring, icon, outline, pane, raised, scoped, semibold, shortened, tip,
 };
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
 pub use start::{Begun, Graphics, begin, run};
+pub use work_area::{Face, Mark, TabHost, drop_mark, held_label, held_tab, work_area};
 
 /// A number that nothing else has got from here.
 pub fn next_id() -> u64 {

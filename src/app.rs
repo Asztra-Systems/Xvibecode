@@ -15,18 +15,16 @@ use floem::prelude::*;
 use floem::window::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use rfd::FileDialog;
-use xvc_core::set_palette;
+use xvc_core::{Dock, Layout, Move, Rules, Side, Target, set_palette};
 pub use xvc_core::{background, next_id};
 
 use crate::arrange::Job;
 use crate::diff::Diff;
 use crate::disk::{self, Trouble};
-use crate::dock::{Dock, Move};
 use crate::drag::{Drag, Visitors};
 use crate::editor::OpenFile;
 use crate::explorer::Tree;
 use crate::frame::Menu;
-use crate::layout::{Layout, Side, Target};
 use crate::prefs::{Prefs, Workspace};
 use crate::quick::Quick;
 use crate::repos::Repos;
@@ -35,6 +33,9 @@ use crate::source::Source;
 use crate::terminal::{Shell, State, Terminal, shells};
 use crate::theme::{self, Accent, Colors, Weight};
 use crate::watch::Watch;
+
+/// A group of tabs has room for a tab and a few lines below it.
+const RULES: Rules = Rules { least: Size::new(180.0, 120.0), has_bottom: true, may_split: true };
 
 /// Names a root or a file for as long as the window has it. A folder that is
 /// removed and added again gets another one.
@@ -231,7 +232,7 @@ impl App {
     pub fn new(window: Window, prefs: Prefs) -> Self {
         let scope = Scope::current();
         let theme = prefs.theme().or(window.theme()).unwrap_or(Theme::Light);
-        let (tabs, dock) = (RwSignal::new(Vec::<Tab>::new()), Dock::new(scope));
+        let (tabs, dock) = (RwSignal::new(Vec::<Tab>::new()), Dock::new(scope, RULES));
         let is_file = move |id| tabs.with(|tabs| tabs.iter().any(|tab| tab.id() == id && matches!(tab, Tab::File(_))));
         let app = Self {
             window,
@@ -970,13 +971,13 @@ impl App {
 
     /// What was open last, if that can still be read.
     pub fn last_workspace(self) -> Option<Workspace> {
-        self.prefs.with_untracked(Prefs::workspace).filter(|last| Dock::names(&last.layout).is_some())
+        self.prefs.with_untracked(Prefs::workspace).filter(|last| self.names(&last.layout).is_some())
     }
 
     /// Open all of it again where it was. Trust is looked up anew, and no shell starts:
     /// where there was one, there is a place to start it from.
     pub fn reopen(self, last: Workspace) {
-        let names = Dock::names(&last.layout).unwrap_or_default();
+        let names = self.names(&last.layout).unwrap_or_default();
         let mut files: Vec<_> = names.iter().filter_map(|name| name.strip_prefix("file ")).map(PathBuf::from).collect();
         files.retain(|file| last.roots.iter().any(|root| file.starts_with(root)));
         let (prefs, roots) = (self.prefs.get_untracked(), last.roots.clone());

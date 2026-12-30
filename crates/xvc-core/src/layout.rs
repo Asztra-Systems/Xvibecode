@@ -4,7 +4,7 @@
 
 use floem::kurbo::{Point, Rect, Size};
 
-use crate::theme::{GAP, STRIP};
+use crate::look::{GAP, STRIP};
 
 /// A tab.
 pub type Key = u64;
@@ -13,8 +13,17 @@ pub type Key = u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd)]
 pub struct GroupKey(u64);
 
-/// The smallest group that is still of use: a tab, and a few lines below it.
-pub const LEAST: Size = Size::new(180.0, 120.0);
+/// What a program allows in its work area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    /// The smallest group that is still of use.
+    pub least: Size,
+    /// Whether there can be groups below all others, which can be hidden.
+    pub has_bottom: bool,
+    /// Without this all tabs are in one group, so there is no bottom either.
+    pub may_split: bool,
+}
+
 /// How high the groups at the bottom are until someone drags their divider.
 const BOTTOM: f64 = 260.0;
 /// How close to the border of everything a tab is dropped to go along all of it.
@@ -108,12 +117,12 @@ impl Places {
         self.groups.iter().find(|(other, _)| *other == key).map(|(_, place)| *place)
     }
 
-    pub fn divider(&self, key: u64) -> Option<Divider> {
+    pub(crate) fn divider(&self, key: u64) -> Option<Divider> {
         self.dividers.iter().find(|divider| divider.key == key).copied()
     }
 
     /// The group that one gets to from this one in a direction.
-    pub fn next_to(&self, key: GroupKey, side: Side) -> Option<GroupKey> {
+    pub(crate) fn next_to(&self, key: GroupKey, side: Side) -> Option<GroupKey> {
         let from = self.group(key)?;
         // How far away it is, and how much of it is beside this one.
         let near = |to: Rect| {
@@ -133,7 +142,7 @@ impl Places {
 /// The gap between two parts, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Divider {
-    pub key: u64,
+    pub(crate) key: u64,
     pub is_row: bool,
     pub place: Rect,
     /// Where the first part starts, how much room both have, and how much of it the
@@ -187,9 +196,10 @@ impl Node {
         split.parts.iter_mut().find_map(|part| part.split_mut(key))
     }
 
-    fn least(&self) -> Size {
-        let Self::Split(split) = self else { return LEAST };
-        let [one, other] = [split.parts[0].least(), split.parts[1].least()];
+    /// The room it needs if a group needs `least`.
+    fn least(&self, least: Size) -> Size {
+        let Self::Split(split) = self else { return least };
+        let [one, other] = [split.parts[0].least(least), split.parts[1].least(least)];
         if split.is_row {
             Size::new(one.width + GAP + other.width, one.height.max(other.height))
         } else {
@@ -197,14 +207,14 @@ impl Node {
         }
     }
 
-    fn place(&self, whole: Rect, places: &mut Places) {
+    fn place(&self, whole: Rect, least: Size, places: &mut Places) {
         match self {
             Self::Group(group) => places.groups.push((group.key, whole)),
             Self::Split(split) => {
-                let least = [split.parts[0].least(), split.parts[1].least()];
-                let (parts, divider) = divide(split.key, whole, split.is_row, split.share, least);
+                let both = [split.parts[0].least(least), split.parts[1].least(least)];
+                let (parts, divider) = divide(split.key, whole, split.is_row, split.share, both);
                 places.dividers.push(divider);
-                split.parts.iter().zip(parts).for_each(|(part, place)| part.place(place, places));
+                split.parts.iter().zip(parts).for_each(|(part, place)| part.place(place, least, places));
             }
         }
     }
@@ -236,8 +246,10 @@ fn a_share(text: &str) -> Option<f64> {
     text.parse().ok().filter(|share| (0.0..=1.0).contains(share))
 }
 
+/// The groups and their tabs. [`Dock`](crate::Dock) changes it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
+    rules: Rules,
     /// There is always a group here, with or without tabs.
     main: Node,
     bottom: Option<Node>,
@@ -251,10 +263,11 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn new() -> Self {
+    pub(crate) fn new(rules: Rules) -> Self {
+        let rules = Rules { has_bottom: rules.has_bottom && rules.may_split, ..rules };
         let first = GroupKey(1);
         let main = Node::Group(Group::new(first, Vec::new()));
-        Self { main, bottom: None, is_bottom_shown: false, share: None, recent: vec![first], last: 1 }
+        Self { rules, main, bottom: None, is_bottom_shown: false, share: None, recent: vec![first], last: 1 }
     }
 
     fn next(&mut self) -> u64 {
@@ -285,6 +298,10 @@ impl Layout {
 
     pub fn tabs(&self) -> Vec<Key> {
         self.groups().into_iter().flat_map(|group| group.tabs.iter().copied()).collect()
+    }
+
+    pub(crate) fn rules(&self) -> Rules {
+        self.rules
     }
 
     pub fn has_bottom(&self) -> bool {
@@ -329,19 +346,19 @@ impl Layout {
         self.used_last(|group| !self.is_at_bottom(group.key)).expect("a group above the bottom")
     }
 
-    pub fn places(&self, size: Size) -> Places {
+    pub(crate) fn places(&self, size: Size) -> Places {
         let (whole, mut places) = (size.to_rect(), Places::default());
         let mut main = whole;
         if let Some(bottom) = self.bottom.as_ref().filter(|_| self.is_bottom_shown) {
             let room = (size.height - GAP).max(1.0);
             let share = self.share.unwrap_or((1.0 - BOTTOM / room).max(0.4));
-            let least = [self.main.least(), bottom.least()];
+            let least = [self.main.least(self.rules.least), bottom.least(self.rules.least)];
             let ([above, below], divider) = divide(BOTTOM_DIVIDER, whole, false, share, least);
             places.dividers.push(divider);
-            bottom.place(below, &mut places);
+            bottom.place(below, self.rules.least, &mut places);
             main = above;
         }
-        self.main.place(main, &mut places);
+        self.main.place(main, self.rules.least, &mut places);
         places
     }
 
@@ -362,25 +379,40 @@ impl Layout {
     }
 
     /// Bring a tab to the front of its group, which is in use from now on.
-    pub fn show(&mut self, tab: Key) {
+    pub(crate) fn show(&mut self, tab: Key) {
         let Some(key) = self.group_of(tab).map(|group| group.key) else { return };
         self.group_mut(key).expect("just found").front = Some(tab);
         self.is_bottom_shown |= self.is_at_bottom(key);
         self.use_group(key);
     }
 
-    pub fn show_bottom(&mut self, is_shown: bool) {
+    pub(crate) fn show_bottom(&mut self, is_shown: bool) {
         self.is_bottom_shown = is_shown;
     }
 
-    /// Where a tab at the bottom goes. It opens for the first one.
+    /// Where a tab at the bottom goes. It opens for the first one. Where there can be none,
+    /// this is with the others.
     pub fn at_bottom(&self) -> Target {
+        if !self.rules.has_bottom {
+            return Target::In(self.main_in_use().key, usize::MAX);
+        }
         let used = self.used_last(|group| self.is_at_bottom(group.key));
         used.map_or(Target::Around(Side::Below), |group| Target::In(group.key, usize::MAX))
     }
 
+    fn allows(&self, target: Target) -> bool {
+        match target {
+            Target::In(..) => true,
+            Target::Around(Side::Below) => self.rules.has_bottom,
+            Target::Beside(..) | Target::Around(_) => self.rules.may_split,
+        }
+    }
+
     /// Put a tab somewhere, and take it from where it was. It comes to the front.
-    pub fn put(&mut self, tab: Key, target: Target) {
+    pub(crate) fn put(&mut self, tab: Key, target: Target) {
+        if !self.allows(target) {
+            return;
+        }
         let own = self.group_of(tab).cloned();
         let take = |layout: &mut Self| {
             if let Some(group) = own.as_ref().and_then(|own| layout.group_mut(own.key)) {
@@ -422,7 +454,18 @@ impl Layout {
         self.show(tab);
     }
 
-    pub fn remove(&mut self, tabs: &[Key]) {
+    /// Have a new tab where an old one was.
+    pub(crate) fn swap(&mut self, old: Key, new: Key) {
+        if old == new || self.group_of(old).is_none() {
+            return;
+        }
+        self.remove(&[new]);
+        let key = self.group_of(old).expect("just found").key;
+        let group = self.group_mut(key).expect("just found");
+        group.tabs.iter_mut().chain(&mut group.front).filter(|tab| **tab == old).for_each(|tab| *tab = new);
+    }
+
+    pub(crate) fn remove(&mut self, tabs: &[Key]) {
         for tab in tabs {
             let Some(key) = self.group_of(*tab).map(|group| group.key) else { continue };
             self.group_mut(key).expect("just found").remove(*tab);
@@ -446,9 +489,10 @@ impl Layout {
 
     /// One group above and one at the bottom, for the tabs that belong there. All of
     /// them stay, in the order they had.
-    pub fn reset(&mut self, belongs_to_bottom: impl Fn(Key) -> bool) {
+    pub(crate) fn reset(&mut self, belongs_to_bottom: impl Fn(Key) -> bool) {
+        let belongs_to_bottom = |tab: &Key| self.rules.has_bottom && belongs_to_bottom(*tab);
         let (used, fronts) = (self.in_use().front, self.in_front());
-        let (below, above): (Vec<_>, Vec<_>) = self.tabs().into_iter().partition(|tab| belongs_to_bottom(*tab));
+        let (below, above): (Vec<_>, Vec<_>) = self.tabs().into_iter().partition(belongs_to_bottom);
         let mut group = |tabs: Vec<Key>| {
             let front = used.into_iter().chain(fronts.iter().copied()).find(|front| tabs.contains(front));
             let group = Group::new(self.next_group(), tabs);
@@ -463,7 +507,7 @@ impl Layout {
     }
 
     /// Bring a divider to the pointer, as far as both sides allow.
-    pub fn resize(&mut self, divider: &Divider, at: Point) {
+    pub(crate) fn resize(&mut self, divider: &Divider, at: Point) {
         let at = if divider.is_row { at.x } else { at.y };
         let first = (at - divider.start - GAP / 2.0).clamp(divider.range.0, divider.range.1);
         let share = first / divider.room.max(1.0);
@@ -478,7 +522,7 @@ impl Layout {
     // Where a tab can go
 
     /// Where a tab ends up, unless there is no room for it or nothing would change.
-    pub fn preview(&self, tab: Key, target: Target, size: Size) -> Option<Rect> {
+    pub(crate) fn preview(&self, tab: Key, target: Target, size: Size) -> Option<Rect> {
         if let Target::In(key, _) = target {
             let is_elsewhere = self.group_of(tab).is_none_or(|group| group.key != key);
             return self.places(size).group(key).filter(|_| is_elsewhere);
@@ -486,7 +530,8 @@ impl Layout {
         let mut after = self.clone();
         after.put(tab, target);
         let places = after.places(size);
-        let has_room = |place: &Rect| place.width() + 0.5 >= LEAST.width && place.height() + 0.5 >= LEAST.height;
+        let least = self.rules.least;
+        let has_room = |place: &Rect| place.width() + 0.5 >= least.width && place.height() + 0.5 >= least.height;
         let is_changed = after.main != self.main || after.bottom != self.bottom;
         let is_possible = is_changed && places.groups.iter().all(|(_, place)| has_room(place));
         places.group(after.group_of(tab)?.key).filter(|_| is_possible)
@@ -494,7 +539,13 @@ impl Layout {
 
     /// Where a tab goes that is dropped here. `tabs` are the places of the tabs of a
     /// group.
-    pub fn target(&self, tab: Key, at: Point, size: Size, tabs: impl Fn(GroupKey) -> Vec<Rect>) -> Option<Target> {
+    pub(crate) fn target(
+        &self,
+        tab: Key,
+        at: Point,
+        size: Size,
+        tabs: impl Fn(GroupKey) -> Vec<Rect>,
+    ) -> Option<Target> {
         let whole = size.to_rect();
         if !whole.contains(at) {
             return None;
@@ -508,7 +559,7 @@ impl Layout {
         }
         let is_possible = |target: &Target| self.preview(tab, *target, size).is_some();
         let border = match at {
-            _ if at.y > whole.y1 - BOTTOM_BORDER && !self.shows_bottom() => Some(Side::Below),
+            _ if self.rules.has_bottom && at.y > whole.y1 - BOTTOM_BORDER && !self.shows_bottom() => Some(Side::Below),
             // With one group, that is the same as its edge.
             _ if matches!(self.main, Node::Group(_)) || self.is_at_bottom(key) => None,
             _ if at.x < BORDER => Some(Side::Left),
@@ -529,7 +580,7 @@ impl Layout {
     // Remembering it
 
     /// As text, with a line for each tab that has a name to be known by.
-    pub fn write(&self, name: impl Fn(Key) -> Option<String>) -> String {
+    pub(crate) fn write(&self, name: impl Fn(Key) -> Option<String>) -> String {
         fn add(node: &Node, used: GroupKey, name: &impl Fn(Key) -> Option<String>, text: &mut String) {
             match node {
                 Node::Split(split) => {
@@ -557,11 +608,13 @@ impl Layout {
 
     /// The other way round. A tab that `known` has no number for is left out, and so
     /// is a group without any. Nothing comes of text that is not as it was written.
-    pub fn read(text: &str, mut known: impl FnMut(&str) -> Option<Key>) -> Option<Self> {
+    pub(crate) fn read(rules: Rules, text: &str, mut known: impl FnMut(&str) -> Option<Key>) -> Option<Self> {
         struct Reader<'a, F> {
             lines: std::str::Lines<'a>,
             layout: Layout,
             used: Option<Key>,
+            /// Those that have a place already. No tab has two.
+            placed: Vec<Key>,
             known: F,
         }
         impl<F: FnMut(&str) -> Option<Key>> Reader<'_, F> {
@@ -577,7 +630,9 @@ impl Layout {
                         let (count, front) = (count.parse::<usize>().ok()?, front.parse::<usize>().ok()?);
                         let mut group = Group::new(self.layout.next_group(), Vec::new());
                         for at in 0..count {
-                            let Some(tab) = (self.known)(self.lines.next()?) else { continue };
+                            let tab = (self.known)(self.lines.next()?);
+                            let Some(tab) = tab.filter(|tab| !self.placed.contains(tab)) else { continue };
+                            self.placed.push(tab);
                             group.tabs.push(tab);
                             if at == front {
                                 group.front = Some(tab);
@@ -593,7 +648,8 @@ impl Layout {
                 }
             }
         }
-        let mut reader = Reader { lines: text.lines(), layout: Self::new(), used: None, known: &mut known };
+        let (lines, layout) = (text.lines(), Self::new(rules));
+        let mut reader = Reader { lines, layout, used: None, placed: Vec::new(), known: &mut known };
         let main = reader.node(0)?;
         let (mut bottom, mut share, mut is_shown) = (None, None, false);
         if let Some(line) = reader.lines.next() {
@@ -612,6 +668,16 @@ impl Layout {
         if let Some(used) = used.filter(|used| layout.group_of(*used).is_some_and(|group| layout.is_shown(group.key))) {
             layout.show(used);
         }
+        // A program that allows more can have written it.
+        if !layout.rules.may_split {
+            layout.reset(|_| false);
+        } else if !layout.rules.has_bottom && layout.has_bottom() {
+            let (front, used) = (layout.main_in_use().front, layout.in_use().front);
+            let is_below = |tab: &Key| layout.group_of(*tab).is_some_and(|group| layout.is_at_bottom(group.key));
+            let below: Vec<_> = layout.tabs().into_iter().filter(is_below).collect();
+            below.into_iter().for_each(|tab| layout.put(tab, layout.at_bottom()));
+            front.into_iter().chain(used).for_each(|tab| layout.show(tab));
+        }
         Some(layout)
     }
 }
@@ -621,10 +687,12 @@ mod tests {
     use super::*;
 
     const SIZE: Size = Size::new(1400.0, 900.0);
+    const LEAST: Size = Size::new(180.0, 120.0);
+    const RULES: Rules = Rules { least: LEAST, has_bottom: true, may_split: true };
 
     /// Tabs 101 and up, all in one group.
     fn with_tabs(count: u64) -> Layout {
-        let mut layout = Layout::new();
+        let mut layout = Layout::new(RULES);
         for tab in 101..101 + count {
             layout.put(tab, Target::In(layout.in_use().key, usize::MAX));
         }
@@ -831,7 +899,8 @@ mod tests {
                 assert!(one.width() >= LEAST.width && one.height() >= LEAST.height, "step {step}: {one:?}");
                 assert!(places[at + 1..].iter().all(|(_, other)| one.intersect(*other).area() == 0.0), "step {step}");
             }
-            let again = Layout::read(&layout.write(|tab| Some(tab.to_string())), |name| name.parse().ok()).unwrap();
+            let again =
+                Layout::read(RULES, &layout.write(|tab| Some(tab.to_string())), |name| name.parse().ok()).unwrap();
             assert_eq!(rows(&again), rows(&layout), "step {step}");
         }
     }
@@ -846,15 +915,16 @@ mod tests {
         layout.resize(&divider, Point::new(400.0, 300.0));
         layout.show(101);
         let text = layout.write(|tab| Some(format!("tab {tab}")));
-        let again = Layout::read(&text, |name| name.strip_prefix("tab ")?.parse().ok()).expect("what was written");
+        let again =
+            Layout::read(RULES, &text, |name| name.strip_prefix("tab ")?.parse().ok()).expect("what was written");
         assert_eq!((rows(&again), again.in_use().front), (rows(&layout), Some(101)));
         let places =
             |layout: &Layout| layout.places(SIZE).groups.into_iter().map(|(_, place)| place).collect::<Vec<_>>();
         assert_eq!(places(&again), places(&layout));
         // Those that are gone take their groups with them.
-        let fewer = Layout::read(&text, |name| (name == "tab 105").then_some(105)).unwrap();
+        let fewer = Layout::read(RULES, &text, |name| (name == "tab 105").then_some(105)).unwrap();
         assert_eq!((rows(&fewer), fewer.has_bottom()), (vec![vec![105]], false));
-        let none = Layout::read(&text, |_| None).unwrap();
+        let none = Layout::read(RULES, &text, |_| None).unwrap();
         assert_eq!(rows(&none), [[0; 0]]);
     }
 
@@ -889,10 +959,91 @@ mod tests {
         let name = |tab| (tab != 106).then(|| format!("file C:\\work\\{tab}.txt"));
         assert_eq!(layout.write(name), written);
         let known = |name: &str| name.strip_prefix("file C:\\work\\")?.strip_suffix(".txt")?.parse().ok();
-        let again = Layout::read(written, known).unwrap();
+        let again = Layout::read(RULES, written, known).unwrap();
         assert_eq!(rows(&again), [vec![101], vec![102], vec![103], vec![104, 105]]);
         assert_eq!((again.in_use().front, again.in_front()), (Some(102), vec![101, 102, 103, 104]));
         assert_eq!(again.write(name), written);
+    }
+
+    #[test]
+    fn a_layout_that_was_written_with_other_rules_keeps_all_its_tabs() {
+        let mut layout = with_tabs(5);
+        layout.put(103, Target::Beside(of(&layout, 101), Side::Right));
+        layout.put(104, Target::Around(Side::Below));
+        layout.put(105, layout.at_bottom());
+        let known = |name: &str| name.parse().ok();
+        for (front, is_shown) in [(104, true), (102, false)] {
+            layout.show(front);
+            layout.show_bottom(is_shown);
+            let text = layout.write(|tab| Some(tab.to_string()));
+            let flat = Layout::read(Rules { may_split: false, ..RULES }, &text, known).unwrap();
+            assert_eq!((rows(&flat), flat.in_use().front), (vec![vec![101, 102, 103, 104, 105]], Some(front)));
+            let above = Layout::read(Rules { has_bottom: false, ..RULES }, &text, known).unwrap();
+            let mut tabs = above.tabs();
+            tabs.sort();
+            assert_eq!((tabs, above.groups().len()), (vec![101, 102, 103, 104, 105], 2));
+            assert_eq!((above.has_bottom(), above.in_use().front), (false, Some(front)));
+        }
+    }
+
+    #[test]
+    fn a_tab_that_is_written_down_twice_is_there_once() {
+        let layout = Layout::read(RULES, "row 0.5\ntabs 2 1\na\nb\ntabs 2 0 used\nb\nc\n", |name| {
+            ["a", "b", "c"].iter().position(|known| *known == name).map(|at| at as Key)
+        });
+        assert_eq!(rows(&layout.unwrap()), [vec![0, 1], vec![2]]);
+    }
+
+    #[test]
+    fn nothing_goes_where_the_rules_do_not_allow_it() {
+        for rules in [Rules { may_split: false, ..RULES }, Rules { has_bottom: false, ..RULES }] {
+            let mut layout = Layout::new(rules);
+            for tab in 101..104 {
+                layout.put(tab, layout.at_bottom());
+            }
+            let (all, before) = (of(&layout, 101), layout.clone());
+            assert_eq!(rows(&layout), [[101, 102, 103]]);
+            let is_allowed = |target| match target {
+                Target::In(..) => true,
+                Target::Beside(..) => rules.may_split,
+                Target::Around(side) => rules.may_split && side != Side::Below,
+            };
+            for (x, y) in (0..1400).step_by(20).flat_map(|x| (0..900).step_by(10).map(move |y| (x, y))) {
+                for tab in [101, Key::MAX] {
+                    let target = layout.target(tab, Point::new(f64::from(x), f64::from(y)), SIZE, |_| Vec::new());
+                    assert!(target.is_none_or(is_allowed), "{target:?}");
+                }
+            }
+            let targets = Side::ALL.into_iter().flat_map(|side| [Target::Beside(all, side), Target::Around(side)]);
+            for target in targets.filter(|target| !is_allowed(*target)) {
+                layout.put(103, target);
+                assert_eq!(layout, before, "{target:?}");
+            }
+            layout.reset(|tab| tab == 102);
+            assert_eq!(rows(&layout), [[101, 102, 103]]);
+        }
+    }
+
+    #[test]
+    fn a_new_tab_takes_the_place_of_an_old_one() {
+        let mut layout = with_tabs(4);
+        layout.put(104, Target::Beside(of(&layout, 101), Side::Right));
+        layout.show(102);
+        let group = of(&layout, 102);
+        layout.swap(102, 200);
+        assert_eq!((rows(&layout), of(&layout, 200)), (vec![vec![101, 200, 103], vec![104]], group));
+        assert_eq!((layout.in_use().front, layout.in_front()), (Some(200), vec![200, 104]));
+        // Behind another one it does not come to the front, and its group is not in use for it.
+        layout.show(104);
+        layout.swap(101, 201);
+        assert_eq!((layout.in_use().front, layout.in_front()), (Some(104), vec![200, 104]));
+        // One that is somewhere else already leaves there.
+        layout.swap(200, 104);
+        assert_eq!((rows(&layout), layout.in_front()), (vec![vec![201, 104, 103]], vec![104]));
+        let before = layout.clone();
+        layout.swap(7, 201);
+        layout.swap(104, 104);
+        assert_eq!(layout, before);
     }
 
     #[test]
@@ -912,8 +1063,8 @@ mod tests {
             "tabs 0 0\nbottom - shown",
             &deep,
         ] {
-            assert_eq!(Layout::read(damaged, |_| Some(1)), None, "{:?}", &damaged[..damaged.len().min(40)]);
+            assert_eq!(Layout::read(RULES, damaged, |_| Some(1)), None, "{:?}", &damaged[..damaged.len().min(40)]);
         }
-        assert!(Layout::read("tabs 18446744073709551615 0\na", |_| Some(1)).is_none());
+        assert!(Layout::read(RULES, "tabs 18446744073709551615 0\na", |_| Some(1)).is_none());
     }
 }
