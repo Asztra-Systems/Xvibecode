@@ -289,7 +289,12 @@ pub fn wrapped() -> Style {
 }
 
 pub mod icons {
-    pub use xvc_core::{CLOSE_ICON as CLOSE, MINUS_ICON as MINUS};
+    pub use xvc_core::{
+        CHECK_ICON as CHECK, CHEVRON_DOWN_ICON as DOWN, CHEVRON_RIGHT_ICON as RIGHT, CHEVRON_UP_ICON as UP,
+        CLOSE_ICON as CLOSE, FILE_PLUS_ICON as FILE_ADD, FOLDER_ICON as FOLDER, FOLDER_OPEN_ICON as FOLDER_OPEN,
+        FOLDER_PLUS_ICON as FOLDER_ADD, HISTORY_ICON as REOPEN, MINUS_ICON as MINUS, PANEL_BOTTOM_ICON as PANEL,
+        PANEL_LEFT_ICON as SIDEBAR, PLUS_ICON as PLUS, REFRESH_CW_ICON as REFRESH, TRIANGLE_ALERT_ICON as WARNING,
+    };
 
     macro_rules! icons {
         ($($name:ident $file:literal)*) => {
@@ -297,29 +302,15 @@ pub mod icons {
         };
     }
     icons! {
-        CHECK "check"
-        DOWN "chevron-down"
         DOWN_TO "arrow-down-to-line"
-        FILE_ADD "file-plus"
-        FOLDER "folder"
-        FOLDER_ADD "folder-plus"
-        FOLDER_OPEN "folder-open"
         BRANCH "git-branch"
         LINK "link"
         MOON "moon"
         MORE "ellipsis"
-        PANEL "panel-bottom"
-        PLUS "plus"
-        REFRESH "refresh-cw"
-        REOPEN "history"
-        RIGHT "chevron-right"
         SEARCH "search"
-        SIDEBAR "panel-left"
         SUN "sun"
         TERMINAL "square-terminal"
-        UP "chevron-up"
         UP_TO "arrow-up-to-line"
-        WARNING "warning"
     }
 }
 

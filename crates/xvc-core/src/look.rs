@@ -20,9 +20,23 @@ const ROUND: f64 = 12.0;
 
 /// The cross that closes a tab or the window.
 pub const CLOSE_ICON: &str = include_str!("../assets/icons/x.svg");
+pub const CHECK_ICON: &str = include_str!("../assets/icons/check.svg");
+pub const CHEVRON_DOWN_ICON: &str = include_str!("../assets/icons/chevron-down.svg");
+pub const CHEVRON_RIGHT_ICON: &str = include_str!("../assets/icons/chevron-right.svg");
+pub const CHEVRON_UP_ICON: &str = include_str!("../assets/icons/chevron-up.svg");
 pub const COPY_ICON: &str = include_str!("../assets/icons/copy.svg");
+pub const FILE_PLUS_ICON: &str = include_str!("../assets/icons/file-plus.svg");
+pub const FOLDER_ICON: &str = include_str!("../assets/icons/folder.svg");
+pub const FOLDER_OPEN_ICON: &str = include_str!("../assets/icons/folder-open.svg");
+pub const FOLDER_PLUS_ICON: &str = include_str!("../assets/icons/folder-plus.svg");
+pub const HISTORY_ICON: &str = include_str!("../assets/icons/history.svg");
 pub const MINUS_ICON: &str = include_str!("../assets/icons/minus.svg");
+pub const PANEL_BOTTOM_ICON: &str = include_str!("../assets/icons/panel-bottom.svg");
+pub const PANEL_LEFT_ICON: &str = include_str!("../assets/icons/panel-left.svg");
+pub const PLUS_ICON: &str = include_str!("../assets/icons/plus.svg");
+pub const REFRESH_CW_ICON: &str = include_str!("../assets/icons/refresh-cw.svg");
 pub const SQUARE_ICON: &str = include_str!("../assets/icons/square.svg");
+pub const TRIANGLE_ALERT_ICON: &str = include_str!("../assets/icons/triangle-alert.svg");
 
 /// With room for its [`outline`].
 pub fn pane(fill: Color) -> Style {

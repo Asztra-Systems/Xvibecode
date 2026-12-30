@@ -28,8 +28,10 @@ pub use frame::{CAPTIONS, caption_buttons, resize_edges};
 pub use grip::grip;
 pub use layout::{Group, GroupKey, Key, Layout, Places, Rules, Side, Target};
 pub use look::{
-    CLOSE_ICON, COPY_ICON, GAP, MINUS_ICON, PULL, SQUARE_ICON, STRIP, focus_ring, icon, outline, pane, raised, scoped,
-    semibold, shortened, tip,
+    CHECK_ICON, CHEVRON_DOWN_ICON, CHEVRON_RIGHT_ICON, CHEVRON_UP_ICON, CLOSE_ICON, COPY_ICON, FILE_PLUS_ICON,
+    FOLDER_ICON, FOLDER_OPEN_ICON, FOLDER_PLUS_ICON, GAP, HISTORY_ICON, MINUS_ICON, PANEL_BOTTOM_ICON, PANEL_LEFT_ICON,
+    PLUS_ICON, PULL, REFRESH_CW_ICON, SQUARE_ICON, STRIP, TRIANGLE_ALERT_ICON, focus_ring, icon, outline, pane, raised,
+    scoped, semibold, shortened, tip,
 };
 pub use menu::{MENU_PADDING, MENU_RULE, menu, menu_rule};
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
