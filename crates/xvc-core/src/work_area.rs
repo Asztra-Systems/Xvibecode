@@ -15,6 +15,7 @@ use floem::style::Style;
 use floem::ui_events::pointer::PointerButton;
 use floem::view::AnyView;
 
+use crate::button::press_button;
 use crate::dock::{Dock, Held, LINE};
 use crate::grip::grip;
 use crate::layout::{GroupKey, Key, Layout};
@@ -245,7 +246,7 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
     let front = Memo::new(move |_| dock.layout.with(|layout| layout.group(key)?.front));
     let is_active = move || front.get() == Some(id);
     let (is_near, has_keys) = (RwSignal::new(false), RwSignal::new(false));
-    let label = Button::new()
+    let label = press_button()
         .children((
             sign,
             Label::new(move || name.get()).style(|s| s.apply(semibold()).apply(shortened()).max_width(220.0)),
@@ -279,7 +280,7 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
         });
     let label = tip(label, move || told.get());
     let shows_close = move || is_active() || is_near.get() || has_keys.get();
-    let close = Button::new()
+    let close = press_button()
         .children(icon(|| CLOSE_ICON, 13.0, move |c| if shows_close() { c.subtle } else { Color::TRANSPARENT }))
         .on_click(move |_| host.close(id))
         .on_event_cont(listener::FocusGained, move |_, _| has_keys.set(true))

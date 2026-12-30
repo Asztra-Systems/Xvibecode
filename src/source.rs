@@ -26,7 +26,7 @@ use crate::explorer::{ROW, Rows};
 use crate::frame::Menu;
 use crate::git::{Change, Name, Status, What};
 use crate::repos::{Entry, Found, Repo, count};
-use crate::theme::{self, Weight, button, icon, icon_button, icons, semibold, shortened};
+use crate::theme::{self, Weight, button, icon, icon_button, icons, press_button, semibold, shortened};
 
 /// How high the message is. A longer one is scrolled.
 const MESSAGE: f64 = 68.0;
@@ -340,7 +340,7 @@ fn chooser(app: App) -> impl IntoView {
     let part = move |of: fn(&(String, String, String)) -> &String| {
         move || entry.with(|entry| entry.as_ref().map(|entry| of(entry).clone()).unwrap_or_default())
     };
-    let choose = Button::new().children((
+    let choose = press_button().children((
         icon(app, || icons::FOLDER, 15.0, |c| c.muted),
         Label::new(part(|entry| &entry.0)).style(|s| s.apply(semibold()).apply(shortened())),
         Label::new(part(|entry| &entry.1))
@@ -605,7 +605,7 @@ fn branch(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
                       is_on: Rc<dyn Fn() -> bool>,
                       action: Box<dyn Fn()>| {
         let shown = is_on.clone();
-        let button = Button::new()
+        let button = press_button()
             .children(Label::new(label))
             .on_click(move |_| {
                 app.return_keyboard();
@@ -816,7 +816,7 @@ fn commit(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
         Some(problem) => format!("{problem}."),
         None => format!("{} in {name} (Ctrl+Enter)", said()),
     };
-    let act = Button::new()
+    let act = press_button()
         .children(Label::new(label).style(|s| s.apply(shortened())))
         .on_click(move |_| {
             app.return_keyboard();
@@ -878,14 +878,8 @@ fn list(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
     source.list.set(Some(id));
     // One that went with the keyboard has not told that it lost it.
     source.has_keyboard.set(false);
-    let (acted, turned) = (repo.clone(), repo.clone());
+    let acted = repo.clone();
     let list = list
-        .on_event_cont(listener::KeyUp, move |_, pressed| {
-            let is_space = matches!(&pressed.event.key, Key::Character(key) if key == " ");
-            if is_space && pressed.event.modifiers.is_empty() && source.has_keyboard.get_untracked() {
-                turn_marked(app, &turned, &rows.get_untracked());
-            }
-        })
         .on_event(listener::KeyDown, move |_, pressed| {
             let is_ours =
                 source.has_keyboard.get_untracked() && key(app, &acted, &rows.get_untracked(), &pressed.event);
@@ -955,8 +949,12 @@ fn key(app: App, repo: &Rc<Repo>, rows: &[Row], pressed: &KeyboardEvent) -> bool
             }
             return true;
         }
-        // It acts once it is let go.
-        (Key::Character(space), _) if space == " " => return true,
+        (Key::Character(space), _) if space == " " => {
+            if !is_range && !pressed.repeat {
+                turn_marked(app, repo, rows);
+            }
+            return true;
+        }
         _ => return false,
     };
     match to {
@@ -967,8 +965,7 @@ fn key(app: App, repo: &Rc<Repo>, rows: &[Row], pressed: &KeyboardEvent) -> bool
     true
 }
 
-/// Stage or unstage what the keys are at. This is for the end of a press, as a button of the
-/// question that may come would take that for its own.
+/// Stage or unstage what the keys are at.
 fn turn_marked(app: App, repo: &Rc<Repo>, rows: &[Row]) {
     let source = app.source;
     let Some(item) = source.at.get_untracked() else { return };
@@ -1032,7 +1029,7 @@ fn sign(
     action: impl Fn() + 'static,
 ) -> impl IntoView {
     let said = name.clone();
-    let button = Button::new()
+    let button = press_button()
         .children(icon(app, move || svg, 14.0, move |c| if is_shown() { c.muted } else { Color::TRANSPARENT }))
         .on_click(move |_| {
             app.return_keyboard();
@@ -1220,7 +1217,7 @@ pub fn status(app: App) -> impl IntoView {
         [whose, branch, apart(&status)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
     };
     let has_changes = Memo::new(move |_| status().is_some_and(|status| !status.changes.is_empty()));
-    let button = Button::new()
+    let button = press_button()
         .children((
             icon(app, || icons::BRANCH, 13.0, |c| c.muted),
             Label::new(label).style(|s| s.apply(shortened()).max_width(220.0)),

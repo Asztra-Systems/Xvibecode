@@ -14,7 +14,9 @@ use floem::style::FocusScope;
 use floem::views::DragWindowArea;
 
 use crate::app::{App, Tab};
-use crate::theme::{self, ACCENTS, Accent, icon, icon_button, icons, quiet_button, row_button, semibold, shortened};
+use crate::theme::{
+    self, ACCENTS, Accent, icon, icon_button, icons, press_button, quiet_button, row_button, semibold, shortened,
+};
 use crate::{diff, disk, source};
 
 pub fn title_bar(app: App) -> impl IntoView {
@@ -90,7 +92,7 @@ fn workspace(app: App) -> impl IntoView {
     };
     let paths =
         move || app.roots.with(|roots| roots.iter().map(|root| disk::shown(&root.path)).collect::<Vec<_>>().join("\n"));
-    let choose = Button::new().children((
+    let choose = press_button().children((
         icon(app, || icons::FOLDER_OPEN, 15.0, |c| c.muted),
         Label::new(name).style(|s| s.apply(semibold()).apply(shortened())),
         icon(app, || icons::DOWN, 13.0, |c| c.subtle),

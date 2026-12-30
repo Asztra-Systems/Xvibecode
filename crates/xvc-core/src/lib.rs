@@ -3,6 +3,7 @@
 //! It knows how a window starts and how what is open is arranged in it. What that is, a
 //! program says itself.
 
+mod button;
 mod dock;
 mod fonts;
 mod frame;
@@ -21,6 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use floem::prelude::*;
 use floem::settle::PendingWork;
 
+pub use button::press_button;
 pub use dock::{Dock, Move};
 pub use fonts::{CODE, INTERFACE, register_fonts};
 pub use frame::{CAPTIONS, caption_buttons, resize_edges};

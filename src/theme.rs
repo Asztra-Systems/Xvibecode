@@ -14,7 +14,8 @@ use floem::views::PlaceholderTextClass;
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::window::Theme;
 pub use xvc_core::{
-    CODE, GAP, INTERFACE, STRIP, focus_ring, outline, pane, raised, register_fonts, semibold, shortened, tip,
+    CODE, GAP, INTERFACE, STRIP, focus_ring, outline, pane, press_button, raised, register_fonts, semibold, shortened,
+    tip,
 };
 use xvc_core::{DARK, LIGHT, Palette, rgb, rgba};
 
@@ -375,7 +376,7 @@ pub fn quiet_button<T: Into<String>>(
     name: impl Fn() -> T + Copy + 'static,
     action: impl Fn() + 'static,
 ) -> impl IntoView {
-    let button = Button::new()
+    let button = press_button()
         .children(sign)
         .on_click(move |_| {
             app.return_keyboard();
@@ -396,7 +397,7 @@ pub enum Weight {
 }
 
 pub fn button(app: App, label: impl Into<String>, weight: Weight, action: impl Fn() + 'static) -> Button {
-    Button::new()
+    press_button()
         .children(Label::new(label.into()).style(|s| s.apply(shortened())))
         .on_click(move |_| action())
         .style(move |s| s.apply(weighty(app.colors(), weight)).max_width_full())
@@ -424,7 +425,7 @@ pub fn weighty(c: &Colors, weight: Weight) -> Style {
 
 /// A row that does something, over the whole width of what it is in.
 pub fn row_button(app: App, height: f64, action: impl Fn() + 'static) -> Button {
-    Button::new().on_click(move |_| action()).style(move |s| {
+    press_button().on_click(move |_| action()).style(move |s| {
         let c = app.colors();
         s.apply(pressable(c)).width_full().height(height).padding_horiz(8.0).gap(8.0).border_radius(7.0)
     })

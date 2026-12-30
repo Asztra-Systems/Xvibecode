@@ -28,7 +28,7 @@ use crate::disk;
 use crate::editor::{self, LINE, OpenFile};
 use crate::git::{self, Line, Mark, Name, Problem, Side, Stop, What};
 use crate::repos::Repo;
-use crate::theme::{self, Weight, button, icon, icon_button, icons, shortened};
+use crate::theme::{self, Weight, button, icon, icon_button, icons, press_button, shortened};
 
 /// So many lines are left above a change that is gone to. Near the top all of them are.
 const ABOVE: usize = 4;
@@ -567,7 +567,7 @@ fn header(app: App, diff: &Rc<Diff>) -> impl IntoView + use<> {
     };
     let of_action = own();
     let can_act = Memo::new(move |_| of_action.choices(app).contains(&of_action.between.get()));
-    let act = Button::new().children(Label::new(label)).on_click(move |_| act()).style(move |s| {
+    let act = press_button().children(Label::new(label)).on_click(move |_| act()).style(move |s| {
         let s = s.apply(theme::weighty(app.colors(), Weight::Plain)).height(24.0).padding_horiz(8.0);
         s.apply_if(!can_act.get(), |s| s.hide())
     });

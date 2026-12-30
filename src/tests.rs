@@ -122,8 +122,15 @@ impl Test {
 
     fn key(&mut self, key: Key, modifiers: Modifiers) {
         // A button wants to know which key it is.
-        let code = if key == Key::Named(NamedKey::Enter) { Code::Enter } else { Code::Unidentified };
-        self.window.key_press(key, code, modifiers);
+        let code = match &key {
+            Key::Named(NamedKey::Enter) => Code::Enter,
+            Key::Character(space) if space == " " => Code::Space,
+            _ => Code::Unidentified,
+        };
+        self.window.key_down(key.clone(), code, modifiers);
+        // By the time it comes up there can be a question that it brought.
+        self.settle();
+        self.window.key_up(key, code, modifiers);
         self.settle();
     }
 
