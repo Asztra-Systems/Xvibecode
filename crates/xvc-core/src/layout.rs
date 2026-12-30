@@ -455,6 +455,22 @@ impl Layout {
         self.show(tab);
     }
 
+    /// Put a tab somewhere without showing it. All that is shown stays, also which group was used
+    /// before which, and a bottom that is hidden stays so.
+    pub(crate) fn put_behind(&mut self, tab: Key, target: Target) {
+        let hides_bottom = self.has_bottom() && !self.shows_bottom();
+        let used = self.recent.clone();
+        let fronts: Vec<_> = self.groups().into_iter().filter_map(|group| group.front).collect();
+        self.put(tab, target);
+        if let Some(group) = self.group_of(tab).cloned()
+            && let Some(front) = fronts.into_iter().find(|front| group.tabs.contains(front))
+        {
+            self.group_mut(group.key).expect("just found").front = Some(front);
+        }
+        self.recent.sort_by_key(|key| used.iter().position(|used| used == key).unwrap_or(usize::MAX));
+        self.is_bottom_shown &= !hides_bottom;
+    }
+
     /// Have a new tab where an old one was.
     pub(crate) fn swap(&mut self, old: Key, new: Key) {
         if old == new || self.group_of(old).is_none() {

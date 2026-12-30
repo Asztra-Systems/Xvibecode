@@ -244,6 +244,11 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
     let dock = host.dock();
     let Face { sign, name, hint, tip: told, mark, can_close } = host.face(id);
     let front = Memo::new(move |_| dock.layout.with(|layout| layout.group(key)?.front));
+    // What a screen reader says tells it from others of that name too.
+    let said = Memo::new(move |_| match hint.get() {
+        hint if hint.is_empty() => name.get(),
+        hint => format!("{}, {hint}", name.get()),
+    });
     let is_active = move || front.get() == Some(id);
     let (is_near, has_keys) = (RwSignal::new(false), RwSignal::new(false));
     let label = press_button()
@@ -263,8 +268,8 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
         .accessible_role(Role::Tab)
         .semantics(move |node| {
             node.set_label(match mark.get() {
-                Some(mark) => format!("{}, {}", name.get(), mark.says),
-                None => name.get(),
+                Some(mark) => format!("{}, {}", said.get(), mark.says),
+                None => said.get(),
             });
             node.set_selected(is_active());
         })
@@ -285,7 +290,7 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
         .on_click(move |_| host.close(id))
         .on_event_cont(listener::FocusGained, move |_, _| has_keys.set(true))
         .on_event_cont(listener::FocusLost, move |_, _| has_keys.set(false))
-        .semantics(move |node| node.set_label(format!("Close {}", name.get())))
+        .semantics(move |node| node.set_label(format!("Close {}", said.get())))
         .style(move |s| {
             s.size(20.0, 20.0)
                 .items_center()

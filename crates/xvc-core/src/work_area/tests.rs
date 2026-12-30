@@ -171,8 +171,8 @@ impl TabHost for Stubborn {
     }
 
     fn face(self, tab: Key) -> Face {
-        let mark = memo(|| Some(Mark { color: RED, says: "not finished" }));
-        Face { mark, ..plain(tab, memo(move || self.can_close.get())) }
+        let (hint, mark) = (memo(|| "here".into()), memo(|| Some(Mark { color: RED, says: "not finished" })));
+        Face { hint, mark, ..plain(tab, memo(move || self.can_close.get())) }
     }
 
     fn body(self, _: Key, _: Memo<bool>) -> AnyView {
@@ -382,7 +382,10 @@ fn a_program_that_refuses_to_close_a_tab_keeps_everything() {
     test.click(test.close_button(3));
     test.middle_click(test.name(1));
     assert_eq!((test.host.asked.get_untracked(), test.layout()), (vec![3, 1], before.clone()));
-    assert_eq!(test.says(Role::Tab), ["Label 1, not finished", "Label 2, not finished", "Label 3, not finished"]);
+    // Two of one name are told apart, also by someone who does not see them.
+    assert_eq!(test.says(Role::Tab), [1, 2, 3].map(|tab| format!("Label {tab}, here, not finished")));
+    let crosses: Vec<_> = test.says(Role::Button).into_iter().filter(|name| name.starts_with("Close")).collect();
+    assert_eq!(crosses, [1, 2, 3].map(|tab| format!("Close Label {tab}, here")));
     // One that cannot be closed does not offer it.
     test.host.can_close.set(false);
     test.settle();

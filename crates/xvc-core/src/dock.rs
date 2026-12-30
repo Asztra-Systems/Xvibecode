@@ -79,24 +79,14 @@ impl Dock {
     }
 
     /// Give a new tab a place. If it cannot be there, as that group is gone by now, it goes to
-    /// the bottom or else to the others. Without `in_front`, all that is shown stays, and a bottom
-    /// that is hidden stays so.
+    /// the bottom or else to the others. Without `in_front`, all that is shown stays, a bottom that
+    /// is hidden stays so, and no group counts as used for it.
     pub fn add(self, tab: Key, to: Target, in_front: bool) {
         self.layout.update(|layout| {
-            let hides_bottom = layout.has_bottom() && !layout.shows_bottom();
-            let used = layout.in_use().front;
-            let fronts: Vec<_> = layout.groups().into_iter().filter_map(|group| group.front).collect();
-            layout.put(tab, to);
+            let put = if in_front { Layout::put } else { Layout::put_behind };
+            put(layout, tab, to);
             if layout.group_of(tab).is_none() {
-                layout.put(tab, layout.at_bottom());
-            }
-            if !in_front {
-                let there = layout.group_of(tab).map(|group| group.tabs.clone()).unwrap_or_default();
-                let front = fronts.into_iter().find(|front| there.contains(front));
-                front.into_iter().chain(used).for_each(|tab| layout.show(tab));
-                if hides_bottom {
-                    layout.show_bottom(false);
-                }
+                put(layout, tab, layout.at_bottom());
             }
         });
     }
@@ -307,5 +297,23 @@ mod tests {
         assert_eq!(dock.current.get_untracked(), Some(1));
         dock.show(4);
         assert_eq!(dock.layout.with_untracked(Layout::in_front), [1, 4]);
+    }
+
+    #[test]
+    fn what_is_opened_behind_the_others_does_not_count_as_used() {
+        let dock = Dock::new(Scope::new(), RULES);
+        let group = |tab| dock.layout.with_untracked(|layout| layout.group_of(tab).unwrap().key);
+        dock.add(1, dock.layout.with_untracked(|layout| Target::In(layout.in_use().key, 0)), true);
+        dock.add(2, Target::Beside(group(1), Side::Right), true);
+        dock.add(3, Target::Beside(group(2), Side::Right), true);
+        dock.show(1);
+        let others = || dock.last_seen(|tab| tab != 1);
+        assert_eq!(others(), Some(3));
+        // Neither a new one nor one that only gets another place in its group.
+        dock.add(4, Target::In(group(2), usize::MAX), false);
+        assert_eq!((others(), dock.current.get_untracked()), (Some(3), Some(1)));
+        dock.add(2, Target::In(group(2), usize::MAX), false);
+        assert_eq!((others(), dock.current.get_untracked()), (Some(3), Some(1)));
+        assert_eq!(dock.layout.with_untracked(Layout::in_front), [1, 2, 3]);
     }
 }
