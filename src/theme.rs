@@ -9,10 +9,11 @@ use floem::kurbo::{ParamCurve, PathSeg, Shape, Stroke};
 use floem::prelude::*;
 use floem::style::{BoxShadow, Style, TextOverflow};
 use floem::taffy::Overflow;
-use floem::text::{FONT_CONTEXT, FontWeight, OverflowWrap, WordBreak};
+use floem::text::{FontWeight, OverflowWrap, WordBreak};
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::views::{Canvas, PlaceholderTextClass};
 use floem::window::Theme;
+pub use xvc_core::{CODE, INTERFACE, register_fonts};
 
 use crate::app::App;
 use crate::file_icons;
@@ -27,9 +28,6 @@ pub const GAP: f64 = 8.0;
 /// The corners of a pane.
 const ROUND: f64 = 12.0;
 
-/// What the packaged font lacks comes from the system's own.
-pub const INTERFACE: &str = "eXposition Sans, Segoe UI, Segoe UI Symbol, sans-serif";
-pub const CODE: &str = "Cascadia Code, Cascadia Mono, Consolas, monospace";
 /// Without ligatures, as each character has a place of its own. The signs that
 /// programs like to draw with are only in the font for symbols.
 pub const TERMINAL: &str = "Cascadia Mono, Consolas, Segoe UI Symbol, monospace";
@@ -351,17 +349,6 @@ pub static ACCENTS: [Accent; 6] = [
         light: accented(LIGHT, [0xa32d5d, 0x88244d, 0xffffff, 0xaf3766, 0x8a244e, 0xfbd5e6, 0xa03261]),
     },
 ];
-
-pub fn register_fonts() {
-    let mut fonts = FONT_CONTEXT.lock();
-    for font in [
-        include_bytes!("../assets/fonts/eXpositionSans-Regular.ttf").as_slice(),
-        include_bytes!("../assets/fonts/eXpositionSans-Medium.ttf").as_slice(),
-        include_bytes!("../assets/fonts/eXpositionSans-Semibold.ttf").as_slice(),
-    ] {
-        fonts.collection.register_fonts(font.to_vec().into(), None);
-    }
-}
 
 /// What all of the window inherits.
 pub fn window(c: &'static Colors) -> Style {
