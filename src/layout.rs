@@ -6,8 +6,12 @@ use floem::kurbo::{Point, Rect, Size};
 
 use crate::theme::{GAP, STRIP};
 
-/// A tab, a group or a split.
+/// A tab.
 pub type Key = u64;
+
+/// A group of tabs, for as long as it has some.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd)]
+pub struct GroupKey(u64);
 
 /// The smallest group that is still of use: a tab, and a few lines below it.
 pub const LEAST: Size = Size::new(180.0, 120.0);
@@ -19,7 +23,7 @@ const BOTTOM_BORDER: f64 = 28.0;
 /// How much of a group is an edge of it.
 const EDGE: f64 = 0.25;
 /// The divider above the bottom. Everything else counts from one.
-const BOTTOM_DIVIDER: Key = 0;
+const BOTTOM_DIVIDER: u64 = 0;
 /// No window has room for more splits within each other.
 const DEEPEST: usize = 64;
 
@@ -47,22 +51,22 @@ impl Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     /// Before the tab that has this place in the group, or at the end.
-    In(Key, usize),
+    In(GroupKey, usize),
     /// In a new group on this side of another one.
-    Beside(Key, Side),
+    Beside(GroupKey, Side),
     /// In a new group along one side of all of them. Below is the bottom.
     Around(Side),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
-    pub key: Key,
+    pub key: GroupKey,
     pub tabs: Vec<Key>,
     pub front: Option<Key>,
 }
 
 impl Group {
-    fn new(key: Key, tabs: Vec<Key>) -> Self {
+    fn new(key: GroupKey, tabs: Vec<Key>) -> Self {
         let front = tabs.first().copied();
         Self { key, tabs, front }
     }
@@ -85,7 +89,7 @@ enum Node {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Split {
-    key: Key,
+    key: u64,
     is_row: bool,
     /// How much of the room the first part has.
     share: f64,
@@ -95,21 +99,21 @@ struct Split {
 /// Where everything is, in the coordinates of the work area.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Places {
-    pub groups: Vec<(Key, Rect)>,
+    pub groups: Vec<(GroupKey, Rect)>,
     pub dividers: Vec<Divider>,
 }
 
 impl Places {
-    pub fn group(&self, key: Key) -> Option<Rect> {
+    pub fn group(&self, key: GroupKey) -> Option<Rect> {
         self.groups.iter().find(|(other, _)| *other == key).map(|(_, place)| *place)
     }
 
-    pub fn divider(&self, key: Key) -> Option<Divider> {
+    pub fn divider(&self, key: u64) -> Option<Divider> {
         self.dividers.iter().find(|divider| divider.key == key).copied()
     }
 
     /// The group that one gets to from this one in a direction.
-    pub fn next_to(&self, key: Key, side: Side) -> Option<Key> {
+    pub fn next_to(&self, key: GroupKey, side: Side) -> Option<GroupKey> {
         let from = self.group(key)?;
         // How far away it is, and how much of it is beside this one.
         let near = |to: Rect| {
@@ -129,7 +133,7 @@ impl Places {
 /// The gap between two parts, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Divider {
-    pub key: Key,
+    pub key: u64,
     pub is_row: bool,
     pub place: Rect,
     /// Where the first part starts, how much room both have, and how much of it the
@@ -141,7 +145,7 @@ pub struct Divider {
 
 /// Two parts and the gap between them. Each keeps what it needs, as long as there is
 /// enough for both.
-fn divide(key: Key, whole: Rect, is_row: bool, share: f64, least: [Size; 2]) -> ([Rect; 2], Divider) {
+fn divide(key: u64, whole: Rect, is_row: bool, share: f64, least: [Size; 2]) -> ([Rect; 2], Divider) {
     let (start, length) = if is_row { (whole.x0, whole.width()) } else { (whole.y0, whole.height()) };
     let least = least.map(|least| if is_row { least.width } else { least.height });
     let room = (length - GAP).max(0.0);
@@ -168,14 +172,14 @@ impl Node {
         }
     }
 
-    fn group_mut(&mut self, key: Key) -> Option<&mut Self> {
+    fn group_mut(&mut self, key: GroupKey) -> Option<&mut Self> {
         match self {
             Self::Group(group) => (group.key == key).then_some(self),
             Self::Split(split) => split.parts.iter_mut().find_map(|part| part.group_mut(key)),
         }
     }
 
-    fn split_mut(&mut self, key: Key) -> Option<&mut Split> {
+    fn split_mut(&mut self, key: u64) -> Option<&mut Split> {
         let Self::Split(split) = self else { return None };
         if split.key == key {
             return Some(split);
@@ -220,8 +224,8 @@ impl Node {
     }
 
     /// Put a new group on one side of this.
-    fn split(&mut self, key: Key, side: Side, share: f64, group: Group) {
-        let old = std::mem::replace(self, Self::Group(Group::new(0, Vec::new())));
+    fn split(&mut self, key: u64, side: Side, share: f64, group: Group) {
+        let old = std::mem::replace(self, Self::Group(Group::new(GroupKey(0), Vec::new())));
         let new = Self::Group(group);
         let (parts, share) = if side.is_first() { ([new, old], share) } else { ([old, new], 1.0 - share) };
         *self = Self::Split(Box::new(Split { key, is_row: side.is_beside(), share, parts }));
@@ -241,20 +245,25 @@ pub struct Layout {
     /// How much of the height is above the bottom, once that was decided.
     share: Option<f64>,
     /// The groups, the one that was used last first.
-    recent: Vec<Key>,
+    recent: Vec<GroupKey>,
     /// The last number that was given out.
-    last: Key,
+    last: u64,
 }
 
 impl Layout {
     pub fn new() -> Self {
-        let main = Node::Group(Group::new(1, Vec::new()));
-        Self { main, bottom: None, is_bottom_shown: false, share: None, recent: vec![1], last: 1 }
+        let first = GroupKey(1);
+        let main = Node::Group(Group::new(first, Vec::new()));
+        Self { main, bottom: None, is_bottom_shown: false, share: None, recent: vec![first], last: 1 }
     }
 
-    fn next(&mut self) -> Key {
+    fn next(&mut self) -> u64 {
         self.last += 1;
         self.last
+    }
+
+    fn next_group(&mut self) -> GroupKey {
+        GroupKey(self.next())
     }
 
     // What there is
@@ -266,7 +275,7 @@ impl Layout {
         all
     }
 
-    pub fn group(&self, key: Key) -> Option<&Group> {
+    pub fn group(&self, key: GroupKey) -> Option<&Group> {
         self.groups().into_iter().find(|group| group.key == key)
     }
 
@@ -286,13 +295,13 @@ impl Layout {
         self.is_bottom_shown && self.bottom.is_some()
     }
 
-    pub fn is_at_bottom(&self, group: Key) -> bool {
+    pub fn is_at_bottom(&self, group: GroupKey) -> bool {
         let mut below = Vec::new();
         self.bottom.iter().for_each(|bottom| bottom.groups(&mut below));
         below.iter().any(|below| below.key == group)
     }
 
-    fn is_shown(&self, group: Key) -> bool {
+    fn is_shown(&self, group: GroupKey) -> bool {
         self.is_bottom_shown || !self.is_at_bottom(group)
     }
 
@@ -338,16 +347,16 @@ impl Layout {
 
     // Changes
 
-    fn node_mut(&mut self, group: Key) -> Option<&mut Node> {
+    fn node_mut(&mut self, group: GroupKey) -> Option<&mut Node> {
         let bottom = self.bottom.as_mut();
         self.main.group_mut(group).or_else(|| bottom?.group_mut(group))
     }
 
-    fn group_mut(&mut self, key: Key) -> Option<&mut Group> {
+    fn group_mut(&mut self, key: GroupKey) -> Option<&mut Group> {
         if let Node::Group(group) = self.node_mut(key)? { Some(group) } else { None }
     }
 
-    fn use_group(&mut self, key: Key) {
+    fn use_group(&mut self, key: GroupKey) {
         self.recent.retain(|other| *other != key);
         self.recent.insert(0, key);
     }
@@ -392,20 +401,20 @@ impl Layout {
                     return;
                 }
                 take(self);
-                let (split, group) = (self.next(), self.next());
+                let (split, group) = (self.next(), self.next_group());
                 self.node_mut(key).expect("just found").split(split, side, 0.5, Group::new(group, vec![tab]));
             }
             Target::Around(Side::Below) => match self.at_bottom() {
                 Target::Around(_) => {
                     take(self);
-                    let group = self.next();
+                    let group = self.next_group();
                     self.bottom = Some(Node::Group(Group::new(group, vec![tab])));
                 }
                 there => return self.put(tab, there),
             },
             Target::Around(side) => {
                 take(self);
-                let (split, group) = (self.next(), self.next());
+                let (split, group) = (self.next(), self.next_group());
                 self.main.split(split, side, 1.0 / 3.0, Group::new(group, vec![tab]));
             }
         }
@@ -423,7 +432,7 @@ impl Layout {
 
     /// Let go of the groups that have no tabs any more.
     fn collapse(&mut self) {
-        let empty = Node::Group(Group::new(self.next(), Vec::new()));
+        let empty = Node::Group(Group::new(self.next_group(), Vec::new()));
         let main = std::mem::replace(&mut self.main, empty);
         if let Some(main) = main.without_empty() {
             self.main = main;
@@ -442,7 +451,7 @@ impl Layout {
         let (below, above): (Vec<_>, Vec<_>) = self.tabs().into_iter().partition(|tab| belongs_to_bottom(*tab));
         let mut group = |tabs: Vec<Key>| {
             let front = used.into_iter().chain(fronts.iter().copied()).find(|front| tabs.contains(front));
-            let group = Group::new(self.next(), tabs);
+            let group = Group::new(self.next_group(), tabs);
             Node::Group(Group { front: front.or(group.front), ..group })
         };
         (self.main, self.bottom) = (group(above), Some(group(below)));
@@ -485,7 +494,7 @@ impl Layout {
 
     /// Where a tab goes that is dropped here. `tabs` are the places of the tabs of a
     /// group.
-    pub fn target(&self, tab: Key, at: Point, size: Size, tabs: impl Fn(Key) -> Vec<Rect>) -> Option<Target> {
+    pub fn target(&self, tab: Key, at: Point, size: Size, tabs: impl Fn(GroupKey) -> Vec<Rect>) -> Option<Target> {
         let whole = size.to_rect();
         if !whole.contains(at) {
             return None;
@@ -521,7 +530,7 @@ impl Layout {
 
     /// As text, with a line for each tab that has a name to be known by.
     pub fn write(&self, name: impl Fn(Key) -> Option<String>) -> String {
-        fn add(node: &Node, used: Key, name: &impl Fn(Key) -> Option<String>, text: &mut String) {
+        fn add(node: &Node, used: GroupKey, name: &impl Fn(Key) -> Option<String>, text: &mut String) {
             match node {
                 Node::Split(split) => {
                     *text += &format!("{} {:.4}\n", if split.is_row { "row" } else { "column" }, split.share);
@@ -566,7 +575,7 @@ impl Layout {
                     }
                     ["tabs", count, front, ref mark @ ..] if mark.is_empty() || mark == ["used"] => {
                         let (count, front) = (count.parse::<usize>().ok()?, front.parse::<usize>().ok()?);
-                        let mut group = Group::new(self.layout.next(), Vec::new());
+                        let mut group = Group::new(self.layout.next_group(), Vec::new());
                         for at in 0..count {
                             let Some(tab) = (self.known)(self.lines.next()?) else { continue };
                             group.tabs.push(tab);
@@ -622,7 +631,7 @@ mod tests {
         layout
     }
 
-    fn of(layout: &Layout, tab: Key) -> Key {
+    fn of(layout: &Layout, tab: Key) -> GroupKey {
         layout.group_of(tab).expect("a tab that is there").key
     }
 

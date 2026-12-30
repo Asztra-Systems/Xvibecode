@@ -27,7 +27,7 @@ use tempfile::TempDir;
 use crate::app::{App, Closing, Question, Root, Shown};
 use crate::disk::{self, Trouble};
 use crate::editor::OpenFile;
-use crate::layout::{Layout, Side, Target};
+use crate::layout::{GroupKey, Layout, Side, Target};
 use crate::prefs::Prefs;
 use crate::terminal::{State, Terminal, shells};
 use crate::theme::ACCENTS;
@@ -196,7 +196,7 @@ impl Test {
         Point::new(place.x0 + 30.0, place.center().y)
     }
 
-    fn group(&self, tab: u64) -> u64 {
+    fn group(&self, tab: u64) -> GroupKey {
         self.app.layout.with_untracked(|layout| layout.group_of(tab).unwrap().key)
     }
 
@@ -1519,15 +1519,15 @@ fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
     // Escape, and nothing that is typed before it arrives anywhere.
     let side = test.side(right.id, Side::Right);
     test.pull(left.id, side);
-    assert_eq!(test.app.held_tab(), Some(left.id));
+    assert_eq!(test.app.held(), Some(left.id));
     assert!(matches!(test.app.aim(Some(left.id), side), Some((Target::Beside(_, Side::Right), _))));
     test.write("x");
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
-    assert_eq!(test.app.held_tab(), None);
+    assert_eq!(test.app.held(), None);
     let end = test.side(right.id, Side::Left);
     test.window.pointer_move(end.x, end.y);
     test.settle();
-    assert_eq!(test.app.held_tab(), None, "it does not come back");
+    assert_eq!(test.app.held(), None, "it does not come back");
     test.window.pointer_up(end.x, end.y);
     test.settle();
     assert_eq!(layout(&test), before);
@@ -1552,7 +1552,7 @@ fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
     test.pull(left.id, test.side(right.id, Side::Right));
     test.window.dispatch_event(Event::Window(WindowEvent::FocusLost));
     test.settle();
-    assert_eq!(test.app.held_tab(), None);
+    assert_eq!(test.app.held(), None);
     test.window.pointer_up(10.0, 10.0);
     test.settle();
     test.write("2");
@@ -1570,7 +1570,7 @@ fn a_tab_that_can_be_held_no_longer_is_let_go_of() {
     row.children()[0].release_pointer_capture(PointerId::PRIMARY);
     test.settle();
     test.window.pointer_move(side.x + 1.0, side.y);
-    assert_eq!(test.app.held_tab(), None, "something else has the pointer");
+    assert_eq!(test.app.held(), None, "something else has the pointer");
     test.window.pointer_up(side.x, side.y);
     test.settle();
     test.write("1");
@@ -1579,7 +1579,7 @@ fn a_tab_that_can_be_held_no_longer_is_let_go_of() {
     test.pull(left.id, side);
     test.app.close(Closing::Tab(left.id));
     test.settle();
-    assert_eq!(test.app.held_tab(), None, "it is closed");
+    assert_eq!(test.app.held(), None, "it is closed");
     test.write("2");
     assert!(text(&right).starts_with("12//"));
     test.window.pointer_up(side.x, side.y);
@@ -1595,7 +1595,7 @@ fn a_press_that_shakes_is_no_drag() {
     let name = test.name_of(left.id);
     test.window.pointer_down(name.x, name.y);
     test.window.pointer_move(name.x + 3.0, name.y + 3.0);
-    assert_eq!(test.app.held_tab(), None);
+    assert_eq!(test.app.held(), None);
     test.window.pointer_up(name.x + 3.0, name.y + 3.0);
     test.settle();
     assert_eq!((test.app.current.get_untracked(), test.above()), (Some(left.id), vec![left.id, right.id]));
@@ -1607,7 +1607,7 @@ fn a_press_that_shakes_is_no_drag() {
     for step in 1..=5 {
         test.window.pointer_move(close.x + 60.0 * f64::from(step), close.y + 40.0 * f64::from(step));
     }
-    assert_eq!(test.app.held_tab(), None);
+    assert_eq!(test.app.held(), None);
     test.window.pointer_up(close.x + 300.0, close.y + 200.0);
     test.settle();
     assert_eq!(test.above(), [left.id, right.id]);

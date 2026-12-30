@@ -22,7 +22,7 @@ use crate::disk::{self, Kind, Trouble};
 use crate::drag::{self, Aim, Held, To};
 use crate::editor::{self, OpenFile};
 use crate::frame::Menu;
-use crate::layout::{Key as Part, Side, Target};
+use crate::layout::{GroupKey, Side, Target};
 use crate::terminal::{State, Terminal};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, row_button, semibold, shortened};
 use crate::{arrange, diff, explorer, find, frame, held, keys, quick, screen, search, source};
@@ -143,7 +143,7 @@ fn keys_down(key: &KeyboardEvent, is_down: bool) -> Modifiers {
 /// The keys that work wherever the keyboard is. Whether this was one.
 fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
     let (control, shift) = (Modifiers::CONTROL, Modifiers::SHIFT);
-    if app.held_tab().is_some() || app.drag.with_untracked(Option::is_some) {
+    if app.held().is_some() || app.drag.with_untracked(Option::is_some) {
         // No other key means anything while something is held.
         if pressed.key == Key::Named(NamedKey::Escape) && !app.cancel_held() {
             app.cancel_drag();
@@ -250,7 +250,7 @@ pub fn at(place: Rect) -> floem::style::Style {
         .pointer_events_auto()
 }
 
-fn group(app: App, key: Part) -> impl IntoView {
+fn group(app: App, key: GroupKey) -> impl IntoView {
     let place = Memo::new(move |_| app.places.with(|places| places.group(key)));
     let is_empty =
         Memo::new(move |_| app.layout.with(|layout| layout.group(key).is_none_or(|group| group.tabs.is_empty())));
@@ -316,7 +316,7 @@ fn contents(app: App, open: Open) -> impl IntoView {
     })
 }
 
-fn divider(app: App, key: Part) -> impl IntoView {
+fn divider(app: App, key: u64) -> impl IntoView {
     let place = Memo::new(move |_| app.places.with(|places| places.divider(key)));
     let is_row = place.with_untracked(|divider| divider.is_some_and(|divider| divider.is_row));
     let drag = move |to: Point| {
@@ -386,7 +386,7 @@ fn landing(app: App) -> impl IntoView {
 }
 
 /// A row of tabs, and what can be done with the terminal in front.
-fn tabs(app: App, key: Part) -> impl IntoView {
+fn tabs(app: App, key: GroupKey) -> impl IntoView {
     let width = RwSignal::new(0.0);
     let open = Memo::new(move |_| app.layout.with(|layout| layout.group(key).map(|group| group.tabs.clone())));
     let open = move || open.get().unwrap_or_default().into_iter().filter_map(|id| app.tab(id)).collect::<Vec<_>>();
@@ -419,11 +419,11 @@ fn tabs(app: App, key: Part) -> impl IntoView {
     })
 }
 
-fn front_of(app: App, key: Part) -> Memo<Option<Id>> {
+fn front_of(app: App, key: GroupKey) -> Memo<Option<Id>> {
     Memo::new(move |_| app.layout.with(|layout| layout.group(key)?.front))
 }
 
-fn controls(app: App, key: Part) -> impl IntoView {
+fn controls(app: App, key: GroupKey) -> impl IntoView {
     let (front, is_bottom) = (front_of(app, key), app.layout.with_untracked(|layout| layout.is_at_bottom(key)));
     let move_front = move || {
         if let Some(id) = front.get_untracked() {
@@ -531,7 +531,7 @@ fn sign(app: App, open: &Open) -> Box<dyn View> {
     }
 }
 
-fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
+fn tab(app: App, key: GroupKey, open: Open, strip: RwSignal<f64>) -> impl IntoView {
     let id = open.id();
     let (named, hinted, marked, told) = (open.clone(), open.clone(), open.clone(), open.clone());
     let name = Memo::new(move |_| match &named {
@@ -636,7 +636,7 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
         })
         .on_event_cont(listener::DragMove, move |_, drag| {
             // It can have been cancelled since.
-            if app.held_tab() == Some(id) {
+            if app.held() == Some(id) {
                 app.hold(id, in_window(drag.current_state.logical_point()));
             }
         })

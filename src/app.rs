@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -20,12 +21,12 @@ pub use xvc_core::{background, next_id};
 use crate::arrange::Job;
 use crate::diff::Diff;
 use crate::disk::{self, Trouble};
+use crate::dock::{Dock, Move};
 use crate::drag::{Drag, Visitors};
 use crate::editor::OpenFile;
 use crate::explorer::Tree;
 use crate::frame::Menu;
-use crate::held::Held;
-use crate::layout::{Group, Key, Layout, Places, Side, Target};
+use crate::layout::{Layout, Side, Target};
 use crate::prefs::{Prefs, Workspace};
 use crate::quick::Quick;
 use crate::repos::Repos;
@@ -184,23 +185,15 @@ pub struct App {
     pub accent: RwSignal<&'static Accent>,
     pub roots: RwSignal<Vec<Rc<Root>>>,
     pub tree: Tree,
-    /// Everything that is open. Where it is shown is up to the layout.
+    /// Everything that is open. Where it is shown is up to the dock.
     pub tabs: RwSignal<Vec<Tab>>,
-    pub layout: RwSignal<Layout>,
-    /// The view of the work area and its size, and where everything in it goes.
-    pub work: RwSignal<Option<ViewId>>,
-    pub area: RwSignal<Size>,
-    pub places: Memo<Places>,
-    /// The tab that is in use, and the file that was in use last and can be seen.
-    pub current: Memo<Option<Id>>,
+    dock: Dock,
+    /// The file that was in use last and can be seen.
     active: Memo<Option<Id>>,
-    pub held: RwSignal<Option<Held>>,
     /// Files that are held.
     pub drag: RwSignal<Option<Drag>>,
     /// What another program holds over this window, as far as it is known yet.
     pub visitors: RwSignal<Visitors>,
-    /// The row of tabs of each group.
-    pub rows: RwSignal<HashMap<Key, ViewId>>,
     /// How the workspace was written down last, and whether that is about to be done.
     record: RwSignal<Option<Workspace>>,
     is_record_due: RwSignal<bool>,
@@ -226,20 +219,20 @@ pub struct App {
     pub keyboard: RwSignal<Option<ViewId>>,
 }
 
+impl Deref for App {
+    type Target = Dock;
+
+    fn deref(&self) -> &Dock {
+        &self.dock
+    }
+}
+
 impl App {
     pub fn new(window: Window, prefs: Prefs) -> Self {
         let scope = Scope::current();
         let theme = prefs.theme().or(window.theme()).unwrap_or(Theme::Light);
-        let (tabs, layout) = (RwSignal::new(Vec::<Tab>::new()), RwSignal::new(Layout::new()));
-        let area = RwSignal::new(Size::ZERO);
-        let is_file = |id: Id, tabs: &[Tab]| tabs.iter().any(|tab| tab.id() == id && matches!(tab, Tab::File(_)));
-        let active = move |_: Option<&_>| {
-            let file = |group: &Group| group.front.filter(|id| tabs.with(|tabs| is_file(*id, tabs)));
-            layout.with(|layout| {
-                let shown = layout.in_front();
-                file(layout.used_last(|group| file(group).is_some_and(|id| shown.contains(&id)))?)
-            })
-        };
+        let (tabs, dock) = (RwSignal::new(Vec::<Tab>::new()), Dock::new(scope));
+        let is_file = move |id| tabs.with(|tabs| tabs.iter().any(|tab| tab.id() == id && matches!(tab, Tab::File(_))));
         let app = Self {
             window,
             scope,
@@ -249,16 +242,10 @@ impl App {
             roots: RwSignal::new(Vec::new()),
             tree: Tree::new(),
             tabs,
-            layout,
-            work: RwSignal::new(None),
-            area,
-            places: Memo::new(move |_| layout.with(|layout| layout.places(area.get()))),
-            current: Memo::new(move |_| layout.with(|layout| layout.in_use().front)),
-            active: Memo::new(active),
-            held: RwSignal::new(None),
+            dock,
+            active: Memo::new(move |_| dock.last_seen(is_file)),
             drag: RwSignal::new(None),
             visitors: RwSignal::new(Visitors::Unknown),
-            rows: RwSignal::new(HashMap::new()),
             record: RwSignal::new(None),
             is_record_due: RwSignal::new(false),
             asked: RwSignal::new(0),
@@ -549,7 +536,7 @@ impl App {
             for path in paths {
                 let id = match (self.opened(&path), loaded.remove(&path), self.root_of(&path)) {
                     (Some(id), ..) => {
-                        self.layout.update(|layout| layout.put(id, target));
+                        self.dock.put(id, target);
                         id
                     }
                     (None, Some(Ok(contents)), Some(root)) => {
@@ -622,26 +609,16 @@ impl App {
         self.tab(self.current.get()?)
     }
 
-    /// Without `in_front`, what is shown there now stays.
+    /// Without `in_front`, all that is shown stays.
     pub fn add_tab(self, tab: Tab, target: Target, in_front: bool) {
         let id = tab.id();
         self.tabs.update(|tabs| tabs.push(tab));
-        self.layout.update(|layout| {
-            let used = layout.in_use().front;
-            layout.put(id, target);
-            if layout.group_of(id).is_none() {
-                // That group is gone.
-                layout.put(id, layout.at_bottom());
-            }
-            if let Some(used) = used.filter(|_| !in_front) {
-                layout.show(used);
-            }
-        });
+        self.dock.add(id, target, in_front);
     }
 
     /// Bring it to the front of its group.
     pub fn bring_to_front(self, id: Id) {
-        self.layout.update(|layout| layout.show(id));
+        self.dock.show(id);
         match self.tab(id) {
             Some(Tab::File(file)) => file.look_at_disk(),
             Some(Tab::Diff(diff)) => self.look_at_diff(&diff),
@@ -665,26 +642,20 @@ impl App {
     pub fn has_keyboard(self, id: Id, view: ViewId) {
         self.keyboard.set(Some(view));
         if self.layout.with_untracked(|layout| layout.is_in_front_elsewhere(id)) {
-            self.layout.update(|layout| layout.show(id));
+            self.dock.show(id);
         }
     }
 
     /// Go to the tab after the one in front, or before it, where the keyboard is.
     pub fn next_tab(self, forward: bool) {
-        let next = self.layout.with_untracked(|layout| {
-            let group = layout.in_use();
-            let at = group.tabs.iter().position(|tab| Some(*tab) == group.front)?;
-            let step = if forward { 1 } else { group.tabs.len() - 1 };
-            Some(group.tabs[(at + step) % group.tabs.len()])
-        });
-        if let Some(next) = next {
+        if let Some(next) = self.dock.next(forward) {
             self.show(next);
         }
     }
 
     /// Give the keyboard to what was used last. Without a tab this is the explorer.
     pub fn focus_work(self) {
-        match self.layout.with_untracked(|layout| layout.in_use().front) {
+        match self.current.get_untracked() {
             Some(id) => self.show(id),
             None => self.tree.focus(),
         }
@@ -707,33 +678,28 @@ impl App {
 
     /// Put a tab somewhere else. What it shows does not notice.
     pub fn move_tab(self, id: Id, target: Target) {
-        self.layout.update(|layout| layout.put(id, target));
+        self.dock.put(id, target);
         self.show(id);
     }
 
     /// From the bottom to the others, or back.
     pub fn move_across(self, id: Id) {
-        let target = self.layout.with_untracked(|layout| {
-            let is_low = layout.group_of(id).is_some_and(|group| layout.is_at_bottom(group.key));
-            if is_low { Target::In(layout.main_in_use().key, usize::MAX) } else { layout.at_bottom() }
-        });
-        self.move_tab(id, target);
+        let across = self.moves(id).into_iter().find(|(to, _)| matches!(to, Move::Down | Move::Up));
+        if let Some((_, target)) = across {
+            self.move_tab(id, target);
+        }
     }
 
     /// Files above and terminals at the bottom, as it was at first.
     pub fn reset_layout(self) {
         let is_terminal = |id| matches!(self.tab(id), Some(Tab::Terminal(_)));
-        self.layout.update(|layout| layout.reset(is_terminal));
+        self.dock.reset(is_terminal);
         self.focus_work();
     }
 
     /// Give the keyboard to the group on this side of the one that has it.
     pub fn go_beside(self, side: Side) {
-        let places = self.places.get_untracked();
-        let next = self.layout.with_untracked(|layout| {
-            layout.group(places.next_to(layout.in_use().key, side)?).and_then(|group| group.front)
-        });
-        if let Some(next) = next {
+        if let Some(next) = self.beside(side) {
             self.show(next);
         }
     }
@@ -886,7 +852,7 @@ impl App {
     pub fn toggle_bottom(self) {
         let (is_there, is_shown) = self.layout.with_untracked(|layout| (layout.has_bottom(), layout.shows_bottom()));
         if is_shown {
-            self.layout.update(|layout| layout.show_bottom(false));
+            self.hide_bottom();
             self.focus_work();
         } else if is_there {
             self.show_bottom();
@@ -908,39 +874,33 @@ impl App {
 
     /// Everywhere that a tab can go from where it is.
     pub fn move_menu(self, at: Point, id: Id) -> Menu {
-        let layout = self.layout.get_untracked();
-        let Some(group) = layout.group_of(id) else { return Menu::new(at) };
-        let (key, places) = (group.key, self.places.get_untracked());
-        let goes = |menu: Menu, name: &str, target: Target| menu.item(name, "", move || self.move_tab(id, target));
-        let mut menu = Menu::new(at);
-        let splits = Side::ALL.into_iter().zip(["Split Left", "Split Right", "Split Above", "Split Below"]);
-        for (side, name) in splits {
-            let target = Target::Beside(key, side);
-            if group.tabs.len() > 1 && layout.preview(id, target, self.area.get_untracked()).is_some() {
-                menu = goes(menu, name, target);
+        let part = |to| match to {
+            Move::Split(_) => 0,
+            Move::Into(_) | Move::Down | Move::Up => 1,
+            Move::Before | Move::After => 2,
+        };
+        let (mut menu, mut before) = (Menu::new(at), 0);
+        for (to, target) in self.moves(id) {
+            let name = match to {
+                Move::Split(Side::Left) => "Split Left",
+                Move::Split(Side::Right) => "Split Right",
+                Move::Split(Side::Above) => "Split Above",
+                Move::Split(Side::Below) => "Split Below",
+                Move::Into(Side::Left) => "To the Group on the Left",
+                Move::Into(Side::Right) => "To the Group on the Right",
+                Move::Into(Side::Above) => "To the Group Above",
+                Move::Into(Side::Below) => "To the Group Below",
+                Move::Down => "To the Bottom",
+                Move::Up => "To the Editor",
+                Move::Before => "One Place to the Left",
+                Move::After => "One Place to the Right",
+            };
+            if part(to) != before {
+                (menu, before) = (menu.rule(), part(to));
             }
+            menu = menu.item(name, "", move || self.move_tab(id, target));
         }
-        menu = menu.rule();
-        let groups =
-            ["To the Group on the Left", "To the Group on the Right", "To the Group Above", "To the Group Below"];
-        for (side, name) in Side::ALL.into_iter().zip(groups) {
-            if let Some(next) = places.next_to(key, side) {
-                menu = goes(menu, name, Target::In(next, usize::MAX));
-            }
-        }
-        let is_low = layout.is_at_bottom(key);
-        menu =
-            menu.item(if is_low { "To the Editor" } else { "To the Bottom" }, "", move || self.move_across(id)).rule();
-        if let Some(place) = group.tabs.iter().position(|tab| *tab == id).filter(|_| group.tabs.len() > 1) {
-            if place > 0 {
-                menu = goes(menu, "One Place to the Left", Target::In(key, place - 1));
-            }
-            if place + 1 < group.tabs.len() {
-                menu = goes(menu, "One Place to the Right", Target::In(key, place + 2));
-            }
-            menu = menu.rule();
-        }
-        menu.item("Reset Layout", "", move || self.reset_layout())
+        menu.rule().item("Reset Layout", "", move || self.reset_layout())
     }
 
     /// The same for the tab in use, from the keyboard.
@@ -997,7 +957,7 @@ impl App {
             };
             Some(format!("{kind} {}", path.to_str().filter(|path| !path.contains(['\n', '\r']))?))
         };
-        let now = Some(Workspace { roots, layout: self.layout.with_untracked(|layout| layout.write(name)) });
+        let now = Some(Workspace { roots, layout: self.write(name) });
         if self.record.with_untracked(|before| *before == now) {
             return;
         }
@@ -1010,17 +970,14 @@ impl App {
 
     /// What was open last, if that can still be read.
     pub fn last_workspace(self) -> Option<Workspace> {
-        self.prefs.with_untracked(Prefs::workspace).filter(|last| Layout::read(&last.layout, |_| None).is_some())
+        self.prefs.with_untracked(Prefs::workspace).filter(|last| Dock::names(&last.layout).is_some())
     }
 
     /// Open all of it again where it was. Trust is looked up anew, and no shell starts:
     /// where there was one, there is a place to start it from.
     pub fn reopen(self, last: Workspace) {
-        let mut files = Vec::new();
-        Layout::read(&last.layout, |name| {
-            files.extend(name.strip_prefix("file ").map(PathBuf::from));
-            None
-        });
+        let names = Dock::names(&last.layout).unwrap_or_default();
+        let mut files: Vec<_> = names.iter().filter_map(|name| name.strip_prefix("file ")).map(PathBuf::from).collect();
         files.retain(|file| last.roots.iter().any(|root| file.starts_with(root)));
         let (prefs, roots) = (self.prefs.get_untracked(), last.roots.clone());
         let load = |path: PathBuf| {
@@ -1037,8 +994,8 @@ impl App {
             }
             self.add_roots(roots);
             let roots = self.roots.get_untracked();
-            let (mut tabs, mut missing) = (Vec::new(), Vec::new());
-            let layout = Layout::read(&last.layout, |name| {
+            let mut missing = Vec::new();
+            self.read(&last.layout, |name| {
                 let (kind, path) = name.split_once(' ')?;
                 let path = PathBuf::from(path);
                 let tab = roots.iter().find(|root| path.starts_with(&root.path)).and_then(|root| match kind {
@@ -1057,11 +1014,9 @@ impl App {
                     missing.push(disk::name(&path));
                 }
                 let id = tab.as_ref().map(Tab::id);
-                tabs.extend(tab);
+                self.tabs.update(|tabs| tabs.extend(tab));
                 id
             });
-            self.tabs.set(tabs);
-            self.layout.set(layout.unwrap_or_else(Layout::new));
             if !missing.is_empty() {
                 let before = self.notice.get_untracked().map(|before| format!("{before} ")).unwrap_or_default();
                 self.notice.set(Some(format!("{before}Not opened again, as it is not there: {}.", missing.join(", "))));
@@ -1207,7 +1162,7 @@ impl App {
         }
         let ids: Vec<_> = gone.iter().map(Tab::id).collect();
         let were_seen = self.layout.with_untracked(|layout| layout.in_front().iter().any(|id| ids.contains(id)));
-        self.layout.update(|layout| layout.remove(&ids));
+        self.remove(&ids);
         self.tabs.set(kept);
         // Something else in the group comes to the front, or the keyboard goes on.
         if were_seen {

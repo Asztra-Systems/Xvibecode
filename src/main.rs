@@ -7,6 +7,7 @@ mod arrange;
 mod clip;
 mod diff;
 mod disk;
+mod dock;
 mod drag;
 mod editor;
 mod explorer;
