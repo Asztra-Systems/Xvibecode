@@ -3,6 +3,8 @@
 //! A style reads the colors through [`App::colors`], so a change of theme
 //! reaches everything that is open without making it anew.
 
+use std::ops::Deref;
+
 use alacritty_terminal::vte::ansi::NamedColor;
 use floem::context::PaintCx;
 use floem::kurbo::{ParamCurve, PathSeg, Shape, Stroke};
@@ -14,6 +16,7 @@ use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::views::{Canvas, PlaceholderTextClass};
 use floem::window::Theme;
 pub use xvc_core::{CODE, INTERFACE, register_fonts};
+use xvc_core::{DARK, LIGHT, Palette, rgb, rgba};
 
 use crate::app::App;
 use crate::file_icons;
@@ -34,53 +37,23 @@ pub const TERMINAL: &str = "Cascadia Mono, Consolas, Segoe UI Symbol, monospace"
 /// Characters that take two places. That font has pictures as well, without color.
 pub const TERMINAL_WIDE: &str = "Segoe UI Emoji, Cascadia Mono, Consolas, Segoe UI Symbol, monospace";
 
+/// The colors that every program has, and what only this one draws with.
 #[derive(Clone, Copy)]
 pub struct Colors {
-    pub window: Color,
-    pub explorer: Color,
-    pub editor: Color,
-    /// Menus, dialogs and notices.
-    pub raised: Color,
-    pub tooltip: Color,
-    pub on_tooltip: Color,
-
-    pub text: Color,
-    pub muted: Color,
-    pub subtle: Color,
-
-    /// Around a pane.
-    pub ring: Color,
-    /// Below a header.
-    pub rule: Color,
-    /// Around what is raised.
-    pub border: Color,
-    /// Around a button, and the grip between two panes.
-    pub strong_border: Color,
+    pub palette: Palette,
+    /// Below what is raised.
     pub shadow: Color,
-
-    pub hover: Color,
-    pub selected: Color,
-    pub focus: Color,
-    pub primary: Color,
-    pub primary_hover: Color,
-    pub on_primary: Color,
-    /// The line under a tab, and a grip that is held.
-    pub accent: Color,
-    pub accent_text: Color,
-
-    pub selection: Color,
-    pub current_line: Color,
-    pub scrollbar: Color,
-
-    pub good: Color,
-    pub warning: Color,
-    pub warning_back: Color,
-    pub warning_border: Color,
-    pub close: Color,
-
     /// What a terminal calls black, red, green, yellow, blue, magenta, cyan and
     /// white, and then the bright ones.
     ansi: [Color; 16],
+}
+
+impl Deref for Colors {
+    type Target = Palette;
+
+    fn deref(&self) -> &Palette {
+        &self.palette
+    }
 }
 
 impl Colors {
@@ -101,7 +74,7 @@ impl Colors {
                 let gray = 8 + 10 * (index - 232) as u8;
                 Color::from_rgb8(gray, gray, gray)
             }
-            GROUND => self.editor,
+            GROUND => self.pane,
             DIM..=DIM_END => self.ansi[index - DIM].with_alpha(FAINT),
             TEXT.. => self.text,
         }
@@ -127,7 +100,7 @@ impl Colors {
     pub fn terminal_ground(&self, index: usize) -> Color {
         match index {
             7 => LIGHT.selected,
-            15 => LIGHT.explorer,
+            15 => LIGHT.side_pane,
             _ => self.terminal(index),
         }
     }
@@ -135,144 +108,78 @@ impl Colors {
     /// White, black and plain text on one of those. A program cannot know how light
     /// the color is here, so this is what reads best.
     pub fn terminal_text_on(ground: Color) -> Color {
-        if ground.discard_alpha().relative_luminance() > 0.19 { LIGHT.text } else { DARK.ansi[15] }
+        if ground.discard_alpha().relative_luminance() > 0.19 { LIGHT.text } else { ANSI_DARK[15] }
     }
 }
 
 /// How much is left of a color that a program wants faint.
 pub const FAINT: f32 = 0.6;
 
-const fn rgb(hex: u32) -> Color {
-    Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+const ANSI_DARK: [Color; 16] = [
+    rgb(0x33353a),
+    rgb(0xe07b80),
+    rgb(0x8fc17a),
+    rgb(0xd9b96c),
+    rgb(0x79a5e3),
+    rgb(0xc590d9),
+    rgb(0x68bcc7),
+    rgb(0xc9ccd1),
+    rgb(0x858a93),
+    rgb(0xf0959a),
+    rgb(0xb3d495),
+    rgb(0xf0d58f),
+    rgb(0xa4bde1),
+    rgb(0xdcb0ea),
+    rgb(0x92d6df),
+    rgb(0xf4f5f5),
+];
+const ANSI_LIGHT: [Color; 16] = [
+    rgb(0x1c1d20),
+    rgb(0xb03035),
+    rgb(0x30631b),
+    rgb(0x725207),
+    rgb(0x2b5fae),
+    rgb(0x8a3a9f),
+    rgb(0x11666f),
+    rgb(0x5b5e66),
+    rgb(0x6e727a),
+    rgb(0xc9403f),
+    rgb(0x3f7d26),
+    rgb(0x8f6a0c),
+    rgb(0x3d6fc4),
+    rgb(0x9f4fb5),
+    rgb(0x1a7c87),
+    rgb(0x484b52),
+];
+
+const fn dark(palette: Palette) -> Colors {
+    Colors { palette, shadow: rgba(0x000000, 130), ansi: ANSI_DARK }
 }
 
-const fn rgba(hex: u32, alpha: u8) -> Color {
-    Color::from_rgba8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, alpha)
+const fn light(palette: Palette) -> Colors {
+    Colors { palette, shadow: rgba(0x10141c, 48), ansi: ANSI_LIGHT }
 }
-
-/// The colors of the first look, Slate Blue. The others start from them.
-const DARK: Colors = Colors {
-    window: rgb(0x141516),
-    explorer: rgb(0x1b1c1f),
-    editor: rgb(0x1f2022),
-    raised: rgb(0x27282b),
-    tooltip: rgb(0x3c3e42),
-    on_tooltip: rgb(0xf4f5f5),
-    text: rgb(0xe4e5e7),
-    muted: rgb(0xabaeb4),
-    subtle: rgb(0x969aa1),
-    ring: rgba(0xffffff, 12),
-    rule: rgb(0x242527),
-    border: rgb(0x2d2e31),
-    strong_border: rgb(0x737780),
-    shadow: rgba(0x000000, 130),
-    hover: rgb(0x2b2c2f),
-    selected: rgb(0x333438),
-    focus: rgb(0x7199d6),
-    primary: rgb(0x5974a0),
-    primary_hover: rgb(0x536c95),
-    on_primary: Color::WHITE,
-    accent: rgb(0x7f9fcf),
-    accent_text: rgb(0xa4bde1),
-    selection: rgb(0x2f4260),
-    current_line: rgba(0xffffff, 8),
-    scrollbar: rgba(0x969aa1, 77),
-    good: rgb(0xb3d495),
-    warning: rgb(0xe4cc8b),
-    warning_back: rgb(0x2c271c),
-    warning_border: rgb(0x554d34),
-    close: rgb(0xb42d31),
-    ansi: [
-        rgb(0x33353a),
-        rgb(0xe07b80),
-        rgb(0x8fc17a),
-        rgb(0xd9b96c),
-        rgb(0x79a5e3),
-        rgb(0xc590d9),
-        rgb(0x68bcc7),
-        rgb(0xc9ccd1),
-        rgb(0x858a93),
-        rgb(0xf0959a),
-        rgb(0xb3d495),
-        rgb(0xf0d58f),
-        rgb(0xa4bde1),
-        rgb(0xdcb0ea),
-        rgb(0x92d6df),
-        rgb(0xf4f5f5),
-    ],
-};
-
-const LIGHT: Colors = Colors {
-    window: rgb(0xe8e9ea),
-    explorer: rgb(0xf4f4f5),
-    editor: rgb(0xffffff),
-    raised: rgb(0xffffff),
-    tooltip: rgb(0x1c1e21),
-    on_tooltip: rgb(0xf4f5f5),
-    text: rgb(0x1c1d20),
-    muted: rgb(0x484b52),
-    subtle: rgb(0x5b5e66),
-    ring: rgba(0x000000, 18),
-    rule: rgb(0xe8e8ea),
-    border: rgb(0xdadbde),
-    strong_border: rgb(0x7e828a),
-    shadow: rgba(0x10141c, 48),
-    hover: rgb(0xe7e8e9),
-    selected: rgb(0xdcdddf),
-    focus: rgb(0x3d6fc4),
-    primary: rgb(0x46638f),
-    primary_hover: rgb(0x3f5a83),
-    on_primary: Color::WHITE,
-    accent: rgb(0x46638f),
-    accent_text: rgb(0x3a5784),
-    selection: rgb(0xcfdbec),
-    current_line: rgba(0x10141c, 12),
-    scrollbar: rgba(0x5b5e66, 82),
-    good: rgb(0x30631b),
-    warning: rgb(0x725207),
-    warning_back: rgb(0xf8f6f2),
-    warning_border: rgb(0xe2dbcb),
-    close: rgb(0xb03035),
-    ansi: [
-        rgb(0x1c1d20),
-        rgb(0xb03035),
-        rgb(0x30631b),
-        rgb(0x725207),
-        rgb(0x2b5fae),
-        rgb(0x8a3a9f),
-        rgb(0x11666f),
-        rgb(0x5b5e66),
-        rgb(0x6e727a),
-        rgb(0xc9403f),
-        rgb(0x3f7d26),
-        rgb(0x8f6a0c),
-        rgb(0x3d6fc4),
-        rgb(0x9f4fb5),
-        rgb(0x1a7c87),
-        rgb(0x484b52),
-    ],
-};
 
 /// The same with another accent: primary, the same under the pointer, what is on it,
-/// accent, its text, selection and focus.
-const fn accented(colors: Colors, hex: [u32; 7]) -> Colors {
-    let [primary, primary_hover, on_primary, accent, accent_text, selection, focus] = hex;
-    Colors {
+/// the line, the text, selection and focus.
+const fn accented(palette: Palette, hex: [u32; 7]) -> Palette {
+    let [primary, primary_hover, on_primary, accent_line, accent_text, selection, focus] = hex;
+    Palette {
         primary: rgb(primary),
         primary_hover: rgb(primary_hover),
         on_primary: rgb(on_primary),
-        accent: rgb(accent),
+        accent_line: rgb(accent_line),
         accent_text: rgb(accent_text),
         selection: rgb(selection),
         focus: rgb(focus),
-        ..colors
+        ..palette
     }
 }
 
-const VIOLET_DARK: Colors = Colors {
+const VIOLET_DARK: Palette = Palette {
     window: rgb(0x101014),
-    explorer: rgb(0x18181f),
-    editor: rgb(0x1d1c24),
+    side_pane: rgb(0x18181f),
+    pane: rgb(0x1d1c24),
     raised: rgb(0x26242f),
     tooltip: rgb(0x3d394b),
     text: rgb(0xe9e7f0),
@@ -287,9 +194,9 @@ const VIOLET_DARK: Colors = Colors {
     ..accented(DARK, [0x9475eb, 0xa98cf5, 0x101014, 0xb99aff, 0xb99aff, 0x3a2c60, 0xb99aff])
 };
 
-const VIOLET_LIGHT: Colors = Colors {
+const VIOLET_LIGHT: Palette = Palette {
     window: rgb(0xe9e7f0),
-    explorer: rgb(0xf4f2f9),
+    side_pane: rgb(0xf4f2f9),
     tooltip: rgb(0x1d1c24),
     text: rgb(0x101014),
     muted: rgb(0x494654),
@@ -326,27 +233,27 @@ impl Accent {
 
 /// The first is for those who never chose, the second is what there was before.
 pub static ACCENTS: [Accent; 6] = [
-    Accent { name: "Electric Violet", dark: VIOLET_DARK, light: VIOLET_LIGHT },
-    Accent { name: "Slate Blue", dark: DARK, light: LIGHT },
+    Accent { name: "Electric Violet", dark: dark(VIOLET_DARK), light: light(VIOLET_LIGHT) },
+    Accent { name: "Slate Blue", dark: dark(DARK), light: light(LIGHT) },
     Accent {
         name: "Cyan",
-        dark: accented(DARK, [0x45c5e3, 0x67d9ee, 0x101014, 0x5dd6ed, 0x82e3f2, 0x164558, 0x5dd6ed]),
-        light: accented(LIGHT, [0x00677d, 0x005367, 0xffffff, 0x007891, 0x005c70, 0xc4edf6, 0x00708c]),
+        dark: dark(accented(DARK, [0x45c5e3, 0x67d9ee, 0x101014, 0x5dd6ed, 0x82e3f2, 0x164558, 0x5dd6ed])),
+        light: light(accented(LIGHT, [0x00677d, 0x005367, 0xffffff, 0x007891, 0x005c70, 0xc4edf6, 0x00708c])),
     },
     Accent {
         name: "Emerald",
-        dark: accented(DARK, [0x4dc59a, 0x70d9ab, 0x101014, 0x62d9a9, 0x83e1b9, 0x163f34, 0x63d9ab]),
-        light: accented(LIGHT, [0x086747, 0x085339, 0xffffff, 0x087754, 0x075a43, 0xc6efdd, 0x09704b]),
+        dark: dark(accented(DARK, [0x4dc59a, 0x70d9ab, 0x101014, 0x62d9a9, 0x83e1b9, 0x163f34, 0x63d9ab])),
+        light: light(accented(LIGHT, [0x086747, 0x085339, 0xffffff, 0x087754, 0x075a43, 0xc6efdd, 0x09704b])),
     },
     Accent {
         name: "Amber",
-        dark: accented(DARK, [0xf1af4e, 0xf7c26b, 0x101014, 0xf4ba61, 0xf7cc89, 0x513716, 0xf5b75a]),
-        light: accented(LIGHT, [0x8e4d09, 0x763c08, 0xffffff, 0x985507, 0x784109, 0xfce4be, 0x955006]),
+        dark: dark(accented(DARK, [0xf1af4e, 0xf7c26b, 0x101014, 0xf4ba61, 0xf7cc89, 0x513716, 0xf5b75a])),
+        light: light(accented(LIGHT, [0x8e4d09, 0x763c08, 0xffffff, 0x985507, 0x784109, 0xfce4be, 0x955006])),
     },
     Accent {
         name: "Rose",
-        dark: accented(DARK, [0xf284ab, 0xf8a2c1, 0x101014, 0xf996b7, 0xffadcb, 0x51283d, 0xff97be]),
-        light: accented(LIGHT, [0xa32d5d, 0x88244d, 0xffffff, 0xaf3766, 0x8a244e, 0xfbd5e6, 0xa03261]),
+        dark: dark(accented(DARK, [0xf284ab, 0xf8a2c1, 0x101014, 0xf996b7, 0xffadcb, 0x51283d, 0xff97be])),
+        light: light(accented(LIGHT, [0xa32d5d, 0x88244d, 0xffffff, 0xaf3766, 0x8a244e, 0xfbd5e6, 0xa03261])),
     },
 ];
 
@@ -625,7 +532,7 @@ mod tests {
         let contrast = |one: Color, other: Color| light(one).max(light(other)) / light(one).min(light(other));
         for (accent, theme) in ACCENTS.iter().flat_map(|accent| [(accent, Theme::Dark), (accent, Theme::Light)]) {
             let c = accent.colors(theme);
-            let grounds = [c.window, c.explorer, c.editor, c.raised, c.hover, c.selected];
+            let grounds = [c.window, c.side_pane, c.pane, c.raised, c.hover, c.selected];
             let pairs = grounds.iter().flat_map(|ground| {
                 [("text", c.text, 7.0), ("muted", c.muted, 4.5), ("subtle", c.subtle, 4.0), ("focus", c.focus, 3.0)]
                     .map(|(what, color, least)| (what, color, *ground, least))
@@ -634,15 +541,15 @@ mod tests {
                 ("button", c.on_primary, c.primary, 4.5),
                 ("button under the pointer", c.on_primary, c.primary_hover, 4.5),
                 ("selection", c.text, c.selection, 7.0),
-                ("accent", c.accent, c.editor, 3.0),
+                ("accent", c.accent_line, c.pane, 3.0),
                 ("tooltip", c.on_tooltip, c.tooltip, 4.5),
-                ("trusted", c.good, c.explorer, 4.5),
-                ("modified", c.change(What::Modified), c.explorer, 4.5),
-                ("deleted", c.change(What::Deleted), c.explorer, 4.5),
-                ("renamed", c.change(What::Renamed), c.explorer, 4.5),
-                ("added line", c.text, over(c.changed_line(true), c.editor), 7.0),
-                ("removed line", c.text, over(c.changed_line(false), c.editor), 7.0),
-                ("number of a line", c.subtle, over(c.changed_line(false), c.editor), 3.5),
+                ("trusted", c.good, c.side_pane, 4.5),
+                ("modified", c.change(What::Modified), c.side_pane, 4.5),
+                ("deleted", c.change(What::Deleted), c.side_pane, 4.5),
+                ("renamed", c.change(What::Renamed), c.side_pane, 4.5),
+                ("added line", c.text, over(c.changed_line(true), c.pane), 7.0),
+                ("removed line", c.text, over(c.changed_line(false), c.pane), 7.0),
+                ("number of a line", c.subtle, over(c.changed_line(false), c.pane), 3.5),
                 ("warning", c.warning, c.warning_back, 4.5),
             ];
             for (what, color, ground, least) in pairs.chain(others) {
@@ -742,11 +649,11 @@ mod tests {
         for (accent, (name, looks)) in ACCENTS.iter().zip(LOOKS) {
             for (theme, look, own) in [(Theme::Dark, looks[0], OWN[0]), (Theme::Light, looks[1], OWN[1])] {
                 let c = accent.colors(theme);
-                let grounds = [c.window, c.explorer, c.editor, c.raised, c.tooltip, c.on_tooltip];
+                let grounds = [c.window, c.side_pane, c.pane, c.raised, c.tooltip, c.on_tooltip];
                 let texts = [c.text, c.muted, c.subtle];
                 let lines = [c.ring, c.rule, c.border, c.strong_border];
                 let marks = [c.hover, c.selected, c.focus];
-                let accents = [c.primary, c.primary_hover, c.on_primary, c.accent, c.accent_text, c.selection];
+                let accents = [c.primary, c.primary_hover, c.on_primary, c.accent_line, c.accent_text, c.selection];
                 let others = [c.current_line, c.scrollbar];
                 let states = [c.good, c.warning, c.warning_back, c.warning_border, c.close];
                 let all = [&grounds[..], &texts, &lines, &marks, &accents, &others, &states].concat();

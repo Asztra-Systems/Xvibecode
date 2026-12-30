@@ -1263,6 +1263,7 @@ fn an_accent_is_chosen_from_its_menu_and_remembered() {
 #[test]
 fn a_change_of_colors_leaves_work_and_shells_alone() {
     let mut test = Test::new();
+    assert!(std::ptr::eq(xvc_core::palette(), &test.app.colors().palette), "a new window has its own colors");
     let file = test.file("left/app", "src/main.rs");
     test.write("ab");
     test.key(Key::Named(NamedKey::ArrowRight), Modifiers::SHIFT);
@@ -1277,6 +1278,7 @@ fn a_change_of_colors_leaves_work_and_shells_alone() {
             test.settle();
             let colors = accent.colors(test.app.theme.get_untracked());
             assert!(std::ptr::eq(test.app.colors(), colors));
+            assert!(std::ptr::eq(xvc_core::palette(), &colors.palette));
             for terminal in [&left, &right] {
                 assert!(terminal.is_live() && std::ptr::eq(*terminal.shared.colors.lock().unwrap(), colors));
             }

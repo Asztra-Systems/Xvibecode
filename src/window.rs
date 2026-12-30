@@ -38,7 +38,7 @@ pub fn view(app: App) -> impl IntoView {
     let shows_folders = move || app.sidebar.get() && app.has_roots();
     let parts = (theme::outline(app), explorer::view(app), search::view(app), source::view(app));
     let sidebar = Stack::new().children(parts).style(move |s| {
-        s.apply(theme::pane(app.colors().explorer))
+        s.apply(theme::pane(app.colors().side_pane))
             .width(width.get())
             .max_width(50.pct())
             .height_full()
@@ -271,7 +271,7 @@ fn group(app: App, key: Part) -> impl IntoView {
             .apply_if(!is_empty.get(), |s| s.hide())
     });
     Stack::vertical().children((theme::outline(app), tabs(app, key), empty)).style(move |s| match place.get() {
-        Some(place) => s.apply(theme::pane(app.colors().editor)).apply(at(place)),
+        Some(place) => s.apply(theme::pane(app.colors().pane)).apply(at(place)),
         None => s.hide(),
     })
 }
@@ -344,10 +344,13 @@ fn dragged(app: App) -> impl IntoView {
         let Some(Aim { to, place }) = aim.get() else { return s.hide() };
         let (c, s) = (app.colors(), s.apply(at(place)));
         if matches!(to, To::Work(Target::In(_, index)) if index != usize::MAX) {
-            return s.background(c.accent).border_radius(1.0);
+            return s.background(c.accent_line).border_radius(1.0);
         }
         let round = if matches!(to, To::Folder(..)) { 7.0 } else { 12.0 };
-        s.background(c.accent.with_alpha(0.16)).border(2.0).border_color(c.accent.with_alpha(0.75)).border_radius(round)
+        s.background(c.accent_line.with_alpha(0.16))
+            .border(2.0)
+            .border_color(c.accent_line.with_alpha(0.75))
+            .border_radius(round)
     });
     let name = move |held: Held| {
         let (sign, name) = match &held {
@@ -431,7 +434,7 @@ fn grip(app: App, is_row: bool, drag: impl Fn(Point) + 'static) -> impl IntoView
         let is_held = dragging.get() || hovered.get();
         let (thick, long) = if is_held { (4.0, 44.0) } else { (3.0, 28.0) };
         let s = if is_row { s.size(thick, long) } else { s.size(long, thick) };
-        s.border_radius(thick / 2.0).background(if is_held { c.accent } else { c.strong_border.with_alpha(0.6) })
+        s.border_radius(thick / 2.0).background(if is_held { c.accent_line } else { c.strong_border.with_alpha(0.6) })
     });
     let grip = Stack::new();
     let id = grip.view_id();
@@ -730,7 +733,7 @@ fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
     tab.style(move |s| {
         let c = app.colors();
         let line = match is_active() {
-            true if app.current.get() == Some(id) => c.accent.with_alpha(0.75),
+            true if app.current.get() == Some(id) => c.accent_line.with_alpha(0.75),
             true => c.strong_border.with_alpha(0.6),
             false => Color::TRANSPARENT,
         };

@@ -4,5 +4,7 @@
 //! program says itself.
 
 mod fonts;
+mod palette;
 
 pub use fonts::{CODE, INTERFACE, register_fonts};
+pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};

@@ -138,7 +138,7 @@ fn picture<T: EventListener>(grid: &Term<T>, c: &Colors) -> Picture {
         if is_selected {
             ground = c.selection;
         }
-        if is_selected || ground != c.editor {
+        if is_selected || ground != c.pane {
             match picture.grounds.last_mut() {
                 Some((last, columns, same)) if *last == row && columns.end == column && *same == ground => {
                     columns.end += 1;
@@ -166,7 +166,7 @@ fn picture<T: EventListener>(grid: &Term<T>, c: &Colors) -> Picture {
         if cursor.is_some_and(|cursor| cursor.point == at) {
             let shape = cursor.map_or(CursorShape::Block, |cursor| cursor.shape);
             picture.cursor = Some((row, column..column + width, shape));
-            picture.covered = letter.map(|letter| Run { text: text(letter), ..look_of(cell, c.editor) });
+            picture.covered = letter.map(|letter| Run { text: text(letter), ..look_of(cell, c.pane) });
         }
         for (flag, from_top) in [(Flags::ALL_UNDERLINES, ROW - 2.0), (Flags::STRIKEOUT, ROW / 2.0)] {
             if !cell.flags.intersects(flag) {
