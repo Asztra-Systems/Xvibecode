@@ -648,13 +648,13 @@ fn end_bar(app: App, terminal: &Rc<Terminal>) -> impl IntoView + use<> {
         _ => String::new(),
     };
     let starting = terminal.clone();
-    let start = button(app, "Start", Weight::Quiet, move || app.start_terminal(&starting))
+    let start = button("Start", Weight::Quiet, move || app.start_terminal(&starting))
         .style(move |s| s.apply_if(state.with(|state| *state != State::Waiting), |s| s.hide()));
     Stack::horizontal()
         .children((
             Label::new(how).style(|s| s.apply(theme::wrapped()).flex_grow(1.0).flex_basis(0.0)),
             start,
-            button(app, "Close", Weight::Quiet, move || _ = app.close(Closing::Tab(id))),
+            button("Close", Weight::Quiet, move || _ = app.close(Closing::Tab(id))),
         ))
         .style(move |s| {
             let c = app.colors();

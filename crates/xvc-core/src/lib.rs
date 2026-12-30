@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use floem::prelude::*;
 use floem::settle::PendingWork;
 
-pub use button::press_button;
+pub use button::{Weight, press_button, pressable, weighty};
 pub use dock::{Dock, Move};
 pub use fonts::{CODE, INTERFACE, register_fonts};
 pub use frame::{CAPTIONS, caption_buttons, resize_edges};

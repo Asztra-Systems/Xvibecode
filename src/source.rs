@@ -477,10 +477,10 @@ fn without(app: App, entry: &Entry) -> impl IntoView + use<> {
         _ => "Looking for a repository…".into(),
     };
     let shown = is_trusted.clone();
-    let trust = button(app, "Trust Folder", Weight::Primary, move || app.decide_trust(&root, true))
+    let trust = button("Trust Folder", Weight::Primary, move || app.decide_trust(&root, true))
         .style(move |s| s.apply_if(shown(), |s| s.hide()));
     let is_plain = move || is_trusted() && matches!(app.repos.of_root(id), Some(Found::Nothing { .. }));
-    let terminal = button(app, "Open Terminal", Weight::Plain, open_terminal(app, entry))
+    let terminal = button("Open Terminal", Weight::Plain, open_terminal(app, entry))
         .style(move |s| s.apply_if(!is_plain(), |s| s.hide()));
     Stack::vertical().children((wrapped(app, text), Stack::horizontal().children((trust, terminal)))).style(padded)
 }
@@ -489,8 +489,8 @@ fn repository(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
     app.need_remotes(repo);
     let (status, problem) = (repo.status, repo.problem);
     let (again, entry) = (repo.clone(), Effect::untrack(|| app.source.entry(app)));
-    let retry = button(app, "Try Again", Weight::Plain, move || app.refresh(&again));
-    let terminal = entry.map(|entry| button(app, "Open Terminal", Weight::Quiet, open_terminal(app, &entry)));
+    let retry = button("Try Again", Weight::Plain, move || app.refresh(&again));
+    let terminal = entry.map(|entry| button("Open Terminal", Weight::Quiet, open_terminal(app, &entry)));
     let buttons = Stack::horizontal().children(retry).children(terminal.into_iter().collect::<Vec<_>>());
     let broken = Stack::vertical()
         .children((wrapped(app, move || problem.get().unwrap_or_default()), buttons.style(|s| s.gap(6.0))))
@@ -615,7 +615,7 @@ fn branch(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
             })
             .style(move |s| {
                 let c = app.colors();
-                let s = s.apply(theme::weighty(c, Weight::Plain)).height(24.0).padding_horiz(8.0);
+                let s = s.apply(theme::weighty(Weight::Plain)).height(24.0).padding_horiz(8.0);
                 s.apply_if(!shown(), |s| s.color(c.subtle).background(Color::TRANSPARENT))
             });
         theme::tip(button, tip).style(|s| s.flex_shrink(0.0))
@@ -669,7 +669,7 @@ fn work_line(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
         }
     });
     let what = move || work.get().map(|work| format!("{}…", work.what)).unwrap_or_default();
-    let stop = button(app, "Stop", Weight::Quiet, move || {
+    let stop = button("Stop", Weight::Quiet, move || {
         if let Some(work) = work.get_untracked() {
             work.stop();
         }
@@ -717,7 +717,7 @@ fn said(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
         .children((text, icon_button(app, || icons::CLOSE, || "Dismiss", move || said.set(None))))
         .style(|s| s.width_full().gap(4.0));
     let entry = Effect::untrack(|| app.source.entry(app));
-    let terminal = entry.map(|entry| button(app, "Open Terminal", Weight::Plain, open_terminal(app, &entry)));
+    let terminal = entry.map(|entry| button("Open Terminal", Weight::Plain, open_terminal(app, &entry)));
     let terminal = Stack::new().children(terminal.into_iter().collect::<Vec<_>>()).style(move |s| {
         let is_needed = said.with(|said| said.as_ref().is_some_and(|said| said.needs_terminal));
         s.padding_bottom(5.0).apply_if(!is_needed, |s| s.hide())
@@ -795,7 +795,7 @@ fn commit(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
         "What is staged, or the branch, was changed elsewhere since you began the message. Look at the list again.",
     )
     .style(|s| s.apply(theme::wrapped()).width_full().font_size(12.0).line_height(1.4).padding_vert(4.0));
-    let seen = button(app, "I Have Looked", Weight::Plain, move || {
+    let seen = button("I Have Looked", Weight::Plain, move || {
         looked.accept();
         app.return_keyboard();
     });
@@ -825,7 +825,7 @@ fn commit(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
         .style(move |s| {
             let c = app.colors();
             let weight = if problem.with(Option::is_none) { Weight::Primary } else { Weight::Plain };
-            let s = s.apply(theme::weighty(c, weight)).width_full().min_width(0.0);
+            let s = s.apply(theme::weighty(weight)).width_full().min_width(0.0);
             s.apply_if(weight == Weight::Plain, |s| s.color(c.subtle).background(Color::TRANSPARENT))
         });
     let act = theme::tip(act, tip).style(|s| s.margin_horiz(10.0).margin_vert(8.0).flex_shrink(0.0).min_width(0.0));

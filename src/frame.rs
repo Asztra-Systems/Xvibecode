@@ -263,7 +263,7 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
         // Only where it is shown. A view that never gets into the window is never freed.
         let check = is_chosen
             .then(|| icon(app, || icons::CHECK, 14.0, |c| c.accent_text).style(|s| s.margin_left(floem::unit::Auto)));
-        let row = row_button(app, Menu::ROW, choose)
+        let row = row_button(Menu::ROW, choose)
             .children(accent.map(|accent| theme::swatch(app, move || accent)).into_iter().collect::<Vec<_>>())
             .children((
                 Label::new(label).style(|s| s.apply(shortened())),

@@ -3,7 +3,12 @@ use std::rc::Rc;
 
 use floem::event::{Event, EventCallbackConfig, EventPropagation, Phases};
 use floem::prelude::*;
+use floem::style::Style;
+use floem::text::FontWeight;
 use floem::ui_events::keyboard::{Code, KeyState};
+
+use crate::look::focus_ring;
+use crate::palette::palette;
 
 /// A button that Enter and the space bar press once, when they come up, and only where they went down.
 /// Floem clicks whatever has the keyboard by then, and again and again while the key is held. That can be
@@ -29,6 +34,47 @@ pub fn press_button() -> Button {
                 cx.stop_immediate_propagation();
             }
         })
+}
+
+/// A square or a row that can be pressed.
+pub fn pressable() -> Style {
+    let (hover, pressed) = (palette().hover, palette().selected);
+    Style::new()
+        .items_center()
+        .flex_shrink(0.0)
+        .hover(move |s| s.background(hover))
+        .active(move |s| s.background(pressed))
+        .apply(focus_ring())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Weight {
+    /// The one that most people want.
+    Primary,
+    Plain,
+    /// One in a bar.
+    Quiet,
+}
+
+/// How a button with words looks.
+pub fn weighty(weight: Weight) -> Style {
+    let c = palette();
+    let s = pressable()
+        .height(28.0)
+        .padding_horiz(10.0)
+        .justify_center()
+        .border_radius(7.0)
+        .font_size(12.5)
+        .font_weight(FontWeight::MEDIUM);
+    match weight {
+        Weight::Primary => s
+            .background(c.primary)
+            .color(c.on_primary)
+            .hover(|s| s.background(c.primary_hover))
+            .active(|s| s.background(c.primary_hover)),
+        Weight::Plain => s.background(c.raised).border(1.0).border_color(c.strong_border.with_alpha(0.55)),
+        Weight::Quiet => s,
+    }
 }
 
 #[cfg(test)]

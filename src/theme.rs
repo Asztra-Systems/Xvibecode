@@ -9,15 +9,15 @@ use alacritty_terminal::vte::ansi::NamedColor;
 use floem::prelude::*;
 use floem::style::{BoxShadow, Style, TextOverflow};
 use floem::taffy::Overflow;
-use floem::text::{FontWeight, OverflowWrap, WordBreak};
+use floem::text::{OverflowWrap, WordBreak};
 use floem::views::PlaceholderTextClass;
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::window::Theme;
 pub use xvc_core::{
-    CODE, GAP, INTERFACE, STRIP, focus_ring, outline, pane, press_button, raised, register_fonts, semibold, shortened,
-    tip,
+    CODE, GAP, INTERFACE, STRIP, Weight, focus_ring, outline, pane, press_button, raised, register_fonts, semibold,
+    shortened, tip, weighty,
 };
-use xvc_core::{DARK, LIGHT, Palette, rgb, rgba};
+use xvc_core::{DARK, LIGHT, Palette, pressable, rgb, rgba};
 
 use crate::app::App;
 use crate::file_icons;
@@ -281,17 +281,6 @@ pub fn input(c: &Colors) -> Style {
         .focus(move |s| s.border_color(focus))
 }
 
-/// A square or a row that can be pressed.
-fn pressable(c: &Colors) -> Style {
-    let (hover, pressed) = (c.hover, c.selected);
-    Style::new()
-        .items_center()
-        .flex_shrink(0.0)
-        .hover(move |s| s.background(hover))
-        .active(move |s| s.background(pressed))
-        .apply(focus_ring())
-}
-
 /// Text that goes on in the next line. A long path has no space to do that at.
 pub fn wrapped() -> Style {
     let (overflow_wrap, word_break) = (OverflowWrap::Anywhere, WordBreak::Normal);
@@ -383,52 +372,22 @@ pub fn quiet_button<T: Into<String>>(
             action();
         })
         .semantics(move |node| node.set_label(name().into()))
-        .style(move |s| s.apply(pressable(app.colors())).size(28.0, 28.0).justify_center().border_radius(7.0));
+        .style(|s| s.apply(pressable()).size(28.0, 28.0).justify_center().border_radius(7.0));
     tip(button, name).style(|s| s.flex_shrink(0.0))
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Weight {
-    /// The one that most people want.
-    Primary,
-    Plain,
-    /// One in a bar.
-    Quiet,
-}
-
-pub fn button(app: App, label: impl Into<String>, weight: Weight, action: impl Fn() + 'static) -> Button {
+pub fn button(label: impl Into<String>, weight: Weight, action: impl Fn() + 'static) -> Button {
     press_button()
         .children(Label::new(label.into()).style(|s| s.apply(shortened())))
         .on_click(move |_| action())
-        .style(move |s| s.apply(weighty(app.colors(), weight)).max_width_full())
-}
-
-/// How a button with words looks, for one whose words or weight change.
-pub fn weighty(c: &Colors, weight: Weight) -> Style {
-    let s = pressable(c)
-        .height(28.0)
-        .padding_horiz(10.0)
-        .justify_center()
-        .border_radius(7.0)
-        .font_size(12.5)
-        .font_weight(FontWeight::MEDIUM);
-    match weight {
-        Weight::Primary => s
-            .background(c.primary)
-            .color(c.on_primary)
-            .hover(|s| s.background(c.primary_hover))
-            .active(|s| s.background(c.primary_hover)),
-        Weight::Plain => s.background(c.raised).border(1.0).border_color(c.strong_border.with_alpha(0.55)),
-        Weight::Quiet => s,
-    }
+        .style(move |s| s.apply(weighty(weight)).max_width_full())
 }
 
 /// A row that does something, over the whole width of what it is in.
-pub fn row_button(app: App, height: f64, action: impl Fn() + 'static) -> Button {
-    press_button().on_click(move |_| action()).style(move |s| {
-        let c = app.colors();
-        s.apply(pressable(c)).width_full().height(height).padding_horiz(8.0).gap(8.0).border_radius(7.0)
-    })
+pub fn row_button(height: f64, action: impl Fn() + 'static) -> Button {
+    press_button()
+        .on_click(move |_| action())
+        .style(move |s| s.apply(pressable()).width_full().height(height).padding_horiz(8.0).gap(8.0).border_radius(7.0))
 }
 
 #[cfg(test)]

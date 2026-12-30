@@ -588,7 +588,7 @@ pub fn jobs_view(app: App) -> impl IntoView {
                 icon(app, || icons::FOLDER, 16.0, |c| c.muted),
                 Label::new(stopped.what.clone()).style(|s| s.apply(shortened())),
                 Label::new(files).style(move |s| s.flex_grow(1.0).color(app.colors().subtle)),
-                button(app, "Stop", Weight::Quiet, move || {
+                button("Stop", Weight::Quiet, move || {
                     stopped.progress.stop();
                     app.return_keyboard();
                 }),

@@ -527,7 +527,7 @@ fn header(app: App, diff: &Rc<Diff>) -> impl IntoView + use<> {
             app.compare(&diff, between);
             diff.focus();
         };
-        button(app, between.name(), Weight::Quiet, choose).style(move |s| {
+        button(between.name(), Weight::Quiet, choose).style(move |s| {
             let c = app.colors();
             let s = s.height(24.0).padding_horiz(8.0).color(c.muted);
             s.apply_if(now.get() == between, |s| s.background(c.selected).color(c.text))
@@ -568,7 +568,7 @@ fn header(app: App, diff: &Rc<Diff>) -> impl IntoView + use<> {
     let of_action = own();
     let can_act = Memo::new(move |_| of_action.choices(app).contains(&of_action.between.get()));
     let act = press_button().children(Label::new(label)).on_click(move |_| act()).style(move |s| {
-        let s = s.apply(theme::weighty(app.colors(), Weight::Plain)).height(24.0).padding_horiz(8.0);
+        let s = s.apply(theme::weighty(Weight::Plain)).height(24.0).padding_horiz(8.0);
         s.apply_if(!can_act.get(), |s| s.hide())
     });
     let of_file = own();
@@ -578,7 +578,7 @@ fn header(app: App, diff: &Rc<Diff>) -> impl IntoView + use<> {
             .change(&of_file.name.get())
             .is_some_and(|change| change.unstaged.or(change.staged) == Some(What::Deleted))
     });
-    let open = button(app, "Open File", Weight::Quiet, move || app.open_changed(&opened))
+    let open = button("Open File", Weight::Quiet, move || app.open_changed(&opened))
         .style(move |s| s.height(24.0).padding_horiz(8.0).apply_if(!is_there.get(), |s| s.hide()));
     Stack::horizontal()
         .children((

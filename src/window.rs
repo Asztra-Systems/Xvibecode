@@ -484,7 +484,7 @@ fn nothing_open(app: App) -> impl IntoView {
 /// How to begin, while there is no folder.
 fn start(app: App) -> impl IntoView {
     let action = move |sign: &'static str, name: &'static str, about: String, action: Box<dyn Fn()>| {
-        row_button(app, 42.0, action)
+        row_button(42.0, action)
             .children((
                 icon(app, move || sign, 17.0, |c| c.accent_text),
                 Label::new(name)
@@ -531,14 +531,14 @@ fn trouble_bar(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
             app.return_keyboard();
             app.save_copy(&copied);
         };
-        let reload = is_changed.then(|| button(app, "Reload", Weight::Quiet, reload));
+        let reload = is_changed.then(|| button("Reload", Weight::Quiet, reload));
         Stack::horizontal()
             .children((
                 icon(app, || icons::WARNING, 16.0, |c| c.warning),
                 Label::new(message).style(|s| s.apply(theme::wrapped()).flex_grow(1.0).flex_basis(0.0)),
             ))
             .children(reload.into_iter().collect::<Vec<_>>())
-            .children(button(app, "Save a Copy…", Weight::Quiet, copy))
+            .children(button("Save a Copy…", Weight::Quiet, copy))
             .style(move |s| {
                 let c = app.colors();
                 s.width_full()
@@ -580,7 +580,7 @@ fn notice_bar(app: App) -> impl IntoView {
 /// Asks before something is lost or started. Nothing behind it can be used meanwhile.
 fn question(app: App) -> impl IntoView {
     let ask = move |question: Question| {
-        let cancel = move |label| button(app, label, Weight::Quiet, move || app.cancel_question());
+        let cancel = move |label| button(label, Weight::Quiet, move || app.cancel_question());
         // Someone who types on for a terminal must not have given trust with that.
         let is_careful = matches!(question, Question::Trust(_) | Question::Ask(Ask { is_careful: true, .. }));
         let (what, details, buttons) = match question {
@@ -593,12 +593,12 @@ fn question(app: App) -> impl IntoView {
                     details += &format!("The trust is for everything in\n{}\n\n", disk::shown(&root.path));
                 }
                 details += "Whatever runs in it can do all that you can, also outside of this folder. Without trust nothing starts.";
-                let open = button(app, "Trust and Open", Weight::Primary, move || app.trust_and_open(launch.clone()));
+                let open = button("Trust and Open", Weight::Primary, move || app.trust_and_open(launch.clone()));
                 (what, details, vec![cancel("Cancel"), open])
             }
             Question::Ask(Ask { what, details, choices, .. }) => {
                 let choice = |(label, weight, action): Choice| {
-                    button(app, label, weight, move || {
+                    button(label, weight, move || {
                         app.cancel_question();
                         action();
                     })
@@ -613,7 +613,7 @@ fn question(app: App) -> impl IntoView {
                     terminal.type_in(keys::paste(&text, mode));
                 };
                 let details = "The program in this terminal takes each line as if you had pressed Enter after it.";
-                (what, details.into(), vec![cancel("Cancel"), button(app, "Paste", Weight::Primary, paste)])
+                (what, details.into(), vec![cancel("Cancel"), button("Paste", Weight::Primary, paste)])
             }
         };
         let first = if is_careful { buttons.first() } else { buttons.last() };
@@ -685,12 +685,12 @@ fn about_closing(
         details.push("\nWhatever still runs in a terminal ends with it.".into());
     }
     let cancel = if let Closing::Terminals(_) = closing { "Keep Running" } else { "Cancel" };
-    let mut buttons = vec![button(app, cancel, Weight::Quiet, move || app.cancel_question())];
+    let mut buttons = vec![button(cancel, Weight::Quiet, move || app.cancel_question())];
     if files.is_empty() {
-        buttons.push(button(app, "End", Weight::Primary, move || app.close_anyway()));
+        buttons.push(button("End", Weight::Primary, move || app.close_anyway()));
     } else {
-        buttons.push(button(app, "Discard", Weight::Plain, move || app.close_anyway()));
-        buttons.push(button(app, "Save", Weight::Primary, move || app.save_and_close()));
+        buttons.push(button("Discard", Weight::Plain, move || app.close_anyway()));
+        buttons.push(button("Save", Weight::Primary, move || app.save_and_close()));
     }
     (what, details.join("\n"), buttons)
 }

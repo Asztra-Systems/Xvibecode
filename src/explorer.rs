@@ -1306,7 +1306,7 @@ fn trust_question(app: App) -> impl IntoView {
         let decide = |label: &'static str, weight: Weight, trusted: bool| {
             let root = root.clone();
             // Both fit beside each other in an explorer of the usual width.
-            button(app, label, weight, move || app.decide_trust(&root, trusted)).style(|s| s.padding_horiz(8.0))
+            button(label, weight, move || app.decide_trust(&root, trusted)).style(|s| s.padding_horiz(8.0))
         };
         let buttons = if is_trusted {
             (decide("Revoke Trust", Weight::Plain, false), decide("Keep Trusted", Weight::Quiet, true))
