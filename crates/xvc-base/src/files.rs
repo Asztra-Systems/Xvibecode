@@ -66,9 +66,9 @@ impl Expected<'_> {
 /// Replace a file that still is as `expected`.
 ///
 /// The new version is written beside it and then takes its place at once, so whoever reads the file finds the old one
-/// or the new one. (On a drive without hard links, such as many sticks, there is none for a moment.) It keeps its permissions, attributes and other streams. Somebody else who writes at the last moment gets
-/// their version back, and this returns `Changed`. While another program has the file open, this waits, for less than
-/// a second.
+/// or the new one. (On a drive without hard links, such as many sticks, there is none for a moment.) It keeps its
+/// permissions, attributes and other streams. Somebody else who writes at the last moment gets their version back, and
+/// this returns `Changed`. While another program has the file open, this waits, for less than a second.
 pub fn replace_file<'a>(
     path: &Path,
     pieces: impl Iterator<Item = &'a [u8]>,

@@ -3,19 +3,24 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Every source and manifest of a crate, in small letters.
+/// The name of every file of a crate, and what is in its sources and its manifest, in small letters.
 fn files(name: &str) -> Vec<(PathBuf, String)> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let (mut folders, mut found) = (vec![crates.join(name)], Vec::new());
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
-            if path.is_dir() && !path.ends_with("tests") {
-                folders.push(path);
-            } else if path.extension().is_some_and(|ending| ending == "rs" || ending == "toml") {
-                let text = fs::read_to_string(&path).unwrap().to_lowercase();
-                found.push((path, text));
+            if path.is_dir() {
+                if !path.ends_with("tests") {
+                    folders.push(path);
+                }
+                continue;
             }
+            let mut text = path.strip_prefix(crates).unwrap().display().to_string();
+            if path.extension().is_some_and(|ending| ending == "rs" || ending == "toml") {
+                text = format!("{text}\n{}", fs::read_to_string(&path).unwrap());
+            }
+            found.push((path, text.to_lowercase()));
         }
     }
     assert!(found.len() > 4, "otherwise this finds nothing, whatever is there");
@@ -25,15 +30,18 @@ fn files(name: &str) -> Vec<(PathBuf, String)> {
 /// What is in here serves every program alike. What only one of them needs stays in that one.
 #[test]
 fn neither_crate_names_a_program_or_its_subject() {
-    let strange = ["xvibecode", "lemma", "lean", "latex", "typst", "terminal", "pty", "git", "trust"];
+    let strange =
+        ["lemma", "lean", "latex", "tex", "typst", "pdf", "terminal", "pty", "git", "commit", "branch", "trust"];
+    // The typeface has the name of the program that it was drawn for, and Cargo has this word for where Floem is.
+    let known = ["exposition sans", "expositionsans", "exposition-sans", "{ git = "];
     for (path, text) in files("xvc-core").into_iter().chain(files("xvc-base")) {
-        // The typeface has the name of the program that it was drawn for, and Cargo has this word for where Floem is.
-        let text =
-            ["exposition sans", "expositionsans", "{ git = "].iter().fold(text, |text, known| text.replace(known, ""));
+        let text = known.iter().fold(text, |text, known| text.replace(known, ""));
         let mut words = text.split(|letter: char| !letter.is_alphanumeric());
-        let found = words.find(|word| strange.contains(word));
+        // In xvc-base, what Windows calls things of its Recycle Bin has that word.
+        let is_strange = |word: &str| strange.contains(&word) || word == "shell" && text.starts_with("xvc-core");
+        let found = words.find(|word| is_strange(word));
         assert_eq!(found, None, "{}", path.display());
-        assert!(!text.contains("exposition"), "{}", path.display());
+        assert!(!text.contains("exposition") && !text.contains("xvibecode"), "{}", path.display());
     }
 }
 
