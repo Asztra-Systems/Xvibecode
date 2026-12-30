@@ -188,7 +188,7 @@ If a command changes a file that is open, the tab follows right away, by the sam
 
 ## Arrange the window
 
-The work area is divided into groups. Each has a row of tabs, of files, terminals or both. A colored line marks the tab you are in, and a gray one the tab in front of every other group.
+The work area is divided into groups. Each has a row of tabs, of files, terminals or both. A colored line marks the tab you are in, and a gray one the tab in front of every other group. A name that is longer than the row is shortened.
 
 Drag a tab by its name.
 

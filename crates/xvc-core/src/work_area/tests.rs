@@ -163,6 +163,13 @@ struct Stubborn {
     dock: Dock,
     asked: RwSignal<Vec<Key>>,
     can_close: RwSignal<bool>,
+    more: RwSignal<&'static str>,
+}
+
+impl Stubborn {
+    fn new(dock: Dock) -> Self {
+        Self { dock, asked: RwSignal::new(Vec::new()), can_close: RwSignal::new(true), more: RwSignal::new("") }
+    }
 }
 
 impl TabHost for Stubborn {
@@ -172,7 +179,8 @@ impl TabHost for Stubborn {
 
     fn face(self, tab: Key) -> Face {
         let (hint, mark) = (memo(|| "here".into()), memo(|| Some(Mark { color: RED, says: "not finished" })));
-        Face { hint, mark, ..plain(tab, memo(move || self.can_close.get())) }
+        let name = memo(move || format!("Label {tab}{}", self.more.get()));
+        Face { name, hint, mark, ..plain(tab, memo(move || self.can_close.get())) }
     }
 
     fn body(self, _: Key, _: Memo<bool>) -> AnyView {
@@ -373,11 +381,7 @@ fn a_program_knows_which_of_its_tabs_can_be_seen() {
 
 #[test]
 fn a_program_that_refuses_to_close_a_tab_keeps_everything() {
-    let mut test = Test::new(RULES, &[1, 2, 3], |dock| Stubborn {
-        dock,
-        asked: RwSignal::new(Vec::new()),
-        can_close: RwSignal::new(true),
-    });
+    let mut test = Test::new(RULES, &[1, 2, 3], Stubborn::new);
     let before = test.layout();
     test.click(test.close_button(3));
     test.middle_click(test.name(1));
@@ -714,4 +718,23 @@ fn a_group_stands_out_as_long_as_the_program_wants_it() {
     test.host.standing_out.set(None);
     test.settle();
     assert_eq!(reds(&mut test), 0);
+}
+
+#[test]
+fn a_tab_is_never_wider_than_its_row() {
+    let mut test = Test::new(RULES, &[1, 2], Stubborn::new);
+    test.dock().put(2, Target::Beside(test.group(1), Side::Right));
+    test.settle();
+    let divider = test.dock().places.get_untracked().dividers[0].place.center();
+    test.window.pointer_down(divider.x, divider.y);
+    test.window.pointer_move(990.0, divider.y);
+    test.drop(Point::new(990.0, divider.y));
+    assert_eq!(test.place(2).width(), RULES.least.width);
+    test.host.more.set(" with a name that nobody would call short");
+    test.settle();
+    let row = test.dock().tab_view(2).unwrap().parent().and_then(|row| row.parent()).unwrap().visual_rect_no_clip();
+    let tab = test.dock().tab_view(2).unwrap().visual_rect_no_clip();
+    assert!(row.union(tab) == row, "{tab} in {row}");
+    test.click(test.close_button(2));
+    assert_eq!(test.host.asked.get_untracked(), [2]);
 }

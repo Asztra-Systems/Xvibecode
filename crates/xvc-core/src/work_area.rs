@@ -276,6 +276,7 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
         .style(move |s| {
             let c = palette();
             s.height(28.0)
+                .min_width(0.0)
                 .gap(8.0)
                 .items_center()
                 .border_radius(5.0)
@@ -293,6 +294,7 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
         .semantics(move |node| node.set_label(format!("Close {}", said.get())))
         .style(move |s| {
             s.size(20.0, 20.0)
+                .flex_shrink(0.0)
                 .items_center()
                 .justify_center()
                 .border_radius(5.0)
@@ -371,8 +373,11 @@ fn tab<H: TabHost>(host: H, key: GroupKey, id: Key, width: RwSignal<f64>) -> imp
             true => c.strong_border.with_alpha(0.6),
             false => Color::TRANSPARENT,
         };
+        // In a narrower row its name gives way, and it can still be closed.
+        let row = width.get();
         s.height_full()
             .flex_shrink(0.0)
+            .apply_if(row > 0.0, |s| s.max_width(row))
             .gap(2.0)
             .padding_left(12.0)
             .padding_right(4.0)
