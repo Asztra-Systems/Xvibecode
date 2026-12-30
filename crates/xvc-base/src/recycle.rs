@@ -89,7 +89,7 @@ mod bin {
     use windows::Win32::UI::Shell::{
         COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, COPYENGINE_E_RECYCLE_FORCE_NUKE,
         COPYENGINE_E_RECYCLE_PATH_TOO_LONG, COPYENGINE_E_RECYCLE_SIZE_TOO_BIG, COPYENGINE_E_RECYCLE_UNKNOWN_ERROR,
-        COPYENGINE_E_SHARING_VIOLATION_SRC, COPYENGINE_E_USER_CANCELLED, FILEOPERATION_FLAGS, FOF_ALLOWUNDO,
+        COPYENGINE_E_SHARING_VIOLATION_SRC, COPYENGINE_E_USER_CANCELLED, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS,
         FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE,
         FileOperation, IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
         SHCreateItemFromParsingName, SHQUERYRBINFO, SHQueryRecycleBinW, TSF_DELETE_RECYCLE_IF_POSSIBLE,
@@ -103,13 +103,32 @@ mod bin {
     const LONGEST: usize = 259;
 
     pub fn recycle(paths: &[PathBuf], older: Older) -> Vec<std::result::Result<(), Kept>> {
+        ask_windows(paths, Bins { older, known: HashMap::new() }, To::Bin)
+    }
+
+    /// The same with a bin that is made up, and what goes is gone for good. So a test can see what Windows does with
+    /// its own files, far from the Recycle Bin of whoever runs it.
+    #[cfg(test)]
+    pub fn delete_for_good(paths: &[PathBuf], bins: Bins) -> Vec<std::result::Result<(), Kept>> {
+        paths.iter().for_each(|path| super::fence::check(path).unwrap());
+        ask_windows(paths, bins, To::Nowhere)
+    }
+
+    /// Where Windows is to put it. Anywhere else, it does not go.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum To {
+        Bin,
+        #[cfg(test)]
+        Nowhere,
+    }
+
+    fn ask_windows(paths: &[PathBuf], mut bins: Bins, to: To) -> Vec<std::result::Result<(), Kept>> {
         let work = || {
-            let mut bins = Bins { older, known: HashMap::new() };
             // SAFETY: This thread was made for this. It starts COM once, and ends it after the last use of what it
             // got from there.
             let started = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
             // SAFETY: COM runs here if this is reached.
-            let done = put(paths, &mut bins, |items| started.ok().and_then(|()| unsafe { delete(items) }));
+            let done = put(paths, &mut bins, |items| started.ok().and_then(|()| unsafe { delete(items, to) }));
             if started.is_ok() {
                 // SAFETY: As above.
                 unsafe { CoUninitialize() };
@@ -372,18 +391,24 @@ mod bin {
     }
 
     /// COM has been started on this thread.
-    unsafe fn delete(items: &[Item]) -> Result<()> {
+    unsafe fn delete(items: &[Item], to: To) -> Result<()> {
+        // `NOCONFIRMATION` means yes to every question. An error ends all of it, since `EARLYFAILURE` goes with
+        // `NOERRORUI`. Without `NO_CONNECTED_ELEMENTS`, "page.html" and the folder "page_files" are one thing. Whoever
+        // deletes one of them loses the other as well, and Windows tells nobody, not even the guard.
+        let quiet = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_EARLYFAILURE | FOF_NO_CONNECTED_ELEMENTS;
+        let flags = match to {
+            // `WANTNUKEWARNING` takes one question out of that yes, whether to delete something for good.
+            To::Bin => quiet | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE,
+            #[cfg(test)]
+            To::Nowhere => quiet,
+        };
         // SAFETY: Whoever calls this has started COM. All that is passed is alive.
         unsafe {
             let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-            // `NOCONFIRMATION` means yes to every question. `WANTNUKEWARNING` takes the one out whether to delete
-            // something for good. An error ends all of it, since `EARLYFAILURE` goes with `NOERRORUI`.
-            let quiet = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING;
-            operation
-                .SetOperationFlags(FILEOPERATION_FLAGS(quiet.0 as _) | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
+            operation.SetOperationFlags(flags)?;
             for item in items {
                 let found = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(item.path.as_path()), None);
-                let added = found.and_then(|found| operation.DeleteItem(&found, &guard(item.seen.clone())));
+                let added = found.and_then(|found| operation.DeleteItem(&found, &guard(item.seen.clone(), to)));
                 if let Err(error) = added {
                     item.seen.answered(error.code());
                 }
@@ -393,21 +418,23 @@ mod bin {
         }
     }
 
-    pub fn guard(seen: Arc<Seen>) -> IFileOperationProgressSink {
-        Guard { seen }.into()
+    pub fn guard(seen: Arc<Seen>, to: To) -> IFileOperationProgressSink {
+        Guard { seen, to }.into()
     }
 
     /// Asked before each deletion and told after it. The flags say whether the item goes to the Recycle Bin or for
-    /// good, and the latter is stopped here.
+    /// good, and what goes where it should not is stopped here.
     #[implement(IFileOperationProgressSink)]
     struct Guard {
         seen: Arc<Seen>,
+        to: To,
     }
 
     impl IFileOperationProgressSink_Impl for Guard_Impl {
         fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> Result<()> {
             self.seen.asked.store(true, Relaxed);
-            if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+            let is_to_bin = flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 != 0;
+            if is_to_bin != (self.to == To::Bin) {
                 self.seen.refused.store(true, Relaxed);
                 return Err(E_ABORT.into());
             }
@@ -511,7 +538,7 @@ mod tests {
     };
     use windows::core::{HRESULT, HSTRING};
 
-    use super::bin::{Bin, Bins, Item, Seen, drive_of, guard, outcome, plain, put};
+    use super::bin::{Bin, Bins, Item, Seen, To, delete_for_good, drive_of, guard, outcome, plain, put};
     use super::{Kept, Older};
 
     const TO_BIN: i32 = TSF_DELETE_RECYCLE_IF_POSSIBLE.0;
@@ -593,6 +620,29 @@ mod tests {
     }
 
     #[test]
+    fn a_page_and_the_folder_beside_it_go_only_if_both_are_meant() {
+        // The shell itself takes them for one thing, by any of these names.
+        let mut went_along = Vec::new();
+        for beside in ["page_files", "page.files", "page-Dateien"] {
+            for (goes, stays) in [("page.html", beside), (beside, "page.html")] {
+                let (folder, _, bins) = files([]);
+                let root = fs::canonicalize(folder.path()).unwrap();
+                fs::write(root.join("page.html"), "page").unwrap();
+                fs::create_dir(root.join(beside)).unwrap();
+                fs::write(root.join(beside).join("picture"), "picture").unwrap();
+                let done = delete_for_good(&[root.join(goes)], bins);
+                // It is in no bin, which is as it should be here.
+                assert!(matches!(done[..], [Err(Kept::Lost)]), "{done:?}");
+                assert!(!root.join(goes).exists());
+                if !root.join(stays).exists() {
+                    went_along.push(format!("{stays} with {goes}"));
+                }
+            }
+        }
+        assert!(went_along.is_empty(), "{went_along:?}");
+    }
+
+    #[test]
     fn the_shell_gets_the_path_of_this_and_of_nothing_else() {
         for (path, expected) in [(r"\\?\C:\a b\c.txt", r"C:\a b\c.txt"), (r"C:\a\.\b\..\c", r"C:\a\c")] {
             assert_eq!(plain(Path::new(path)).unwrap(), Path::new(expected));
@@ -621,7 +671,7 @@ mod tests {
 
     /// Call the guard as the shell calls it, without deleting anything. Whether it lets the deletion go on.
     fn tell(flags: i32, done: HRESULT, new: Option<&IShellItem>, seen: &Arc<Seen>) -> bool {
-        let guard = guard(seen.clone());
+        let guard = guard(seen.clone(), To::Bin);
         // SAFETY: The guard lives, and what it is given is alive or nothing.
         unsafe {
             let may = guard.PreDeleteItem(flags as u32, None).is_ok();
