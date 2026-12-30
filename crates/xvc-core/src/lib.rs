@@ -12,6 +12,7 @@ mod layout;
 mod look;
 mod palette;
 mod start;
+mod text;
 mod work_area;
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -28,6 +29,7 @@ pub use look::{
 };
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
 pub use start::{Begun, Graphics, begin, covering, run};
+pub use text::blink_with_keyboard;
 pub use work_area::{Face, Mark, TabHost, drop_mark, held_label, held_tab, work_area};
 
 /// A number that nothing else has got from here.

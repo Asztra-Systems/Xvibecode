@@ -414,7 +414,7 @@ pub fn view(app: App, diff: &Rc<Diff>) -> impl IntoView + use<> {
         Effect::new(move |_| caret.set(moved.cursor.with(|cursor| moved.line_of_offset(cursor.offset()))));
     });
     let label = diff.clone();
-    let text = editor::blink_with_keyboard(text)
+    let text = xvc_core::blink_with_keyboard(text)
         .on_event_cont(listener::FocusGained, move |_, _| {
             if let Some(view) = focused.get_untracked() {
                 app.has_keyboard(id, view);

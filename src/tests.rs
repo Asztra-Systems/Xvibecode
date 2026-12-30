@@ -1201,13 +1201,11 @@ fn a_flood_arrives_complete_and_only_its_end_is_kept() {
     let terminal = test.terminal("left/app");
     test.app.toggle_bottom();
     test.settle();
+    // From a file, as a shell that prints line by line takes minutes for so many beside other work.
     let count = 20_000;
-    let flood = if cfg!(windows) {
-        format!("for /l %i in (1,1,{count}) do @echo line %i.\r")
-    } else {
-        format!("for i in $(seq {count}); do echo line $i.; done\r")
-    };
-    terminal.send(flood.into_bytes());
+    let flood: String = (1..=count).map(|line| format!("line {line}.\r\n")).collect();
+    fs::write(test.path("left/app/flood"), flood).unwrap();
+    terminal.send(if cfg!(windows) { b"type flood\r".to_vec() } else { b"cat flood\r".to_vec() });
     test.wait_for(|| screen(&terminal).contains(&format!("line {count}.")));
     let text = screen(&terminal);
     let lines: Vec<u32> =

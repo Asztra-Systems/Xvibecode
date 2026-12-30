@@ -586,25 +586,6 @@ pub fn colored(app: App, style: EditorCustomStyle) -> EditorCustomStyle {
         .preedit_underline_color(c.text)
 }
 
-/// Floem lets the caret of every editor blink, and each time the whole window is drawn. It is only seen in the one that
-/// has the keyboard, so the others are kept from it.
-pub fn blink_with_keyboard(text: TextEditor) -> impl IntoView {
-    let (editor, caret) = (text.editor(), text.editor().cursor_info.clone());
-    let (timer, has_keyboard) = (caret.blink_timer, editor.cx.get().create_rw_signal(false));
-    editor.cx.get().enter(|| {
-        Effect::new(move |_| {
-            if timer.get().is_some() && !has_keyboard.get() {
-                timer.set(None);
-            }
-        });
-    });
-    text.on_event_cont(listener::FocusGained, move |_, _| {
-        has_keyboard.set(true);
-        caret.reset();
-    })
-    .on_event_cont(listener::FocusLost, move |_, _| has_keyboard.set(false))
-}
-
 pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     let (keys, typed) = (KeypressMap::default(), file.clone());
     let editor = TextEditor::with_key_handler("", move |editor, pressed: &KeypressKey| {
@@ -635,7 +616,7 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
     file.editor.replace(Some(editor.editor().clone()));
     editor.editor().cx.get().enter(|| file.hold_scroll(editor.editor()));
     let (id, focused, path) = (file.id, editor.editor().editor_view_id, file.path);
-    blink_with_keyboard(editor)
+    xvc_core::blink_with_keyboard(editor)
         .on_event_cont(listener::FocusGained, move |_, _| {
             if let Some(view) = focused.get_untracked() {
                 app.has_keyboard(id, view);
