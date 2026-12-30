@@ -12,6 +12,7 @@ mod graphics;
 mod grip;
 mod layout;
 mod look;
+mod menu;
 mod palette;
 mod start;
 mod text;
@@ -32,6 +33,7 @@ pub use look::{
     CLOSE_ICON, COPY_ICON, GAP, MINUS_ICON, PULL, SQUARE_ICON, STRIP, focus_ring, icon, outline, pane, raised, scoped,
     semibold, shortened, tip,
 };
+pub use menu::{MENU_PADDING, MENU_RULE, menu, menu_rule};
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
 pub use start::{Begun, Graphics, begin, covering, run};
 pub use text::{blink_with_keyboard, end_undo_step, undo_by_place};

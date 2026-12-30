@@ -1,17 +1,15 @@
 //! What is around the panes: the title bar, the edges, the status line and the
 //! menus. The system draws none of it, but still moves and sizes the window.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use base64::prelude::{BASE64_STANDARD, Engine};
 use floem::ViewId;
 use floem::accesskit::Role;
-use floem::event::EventPropagation;
 use floem::kurbo::{Point, Size};
 use floem::prelude::*;
-use floem::style::FocusScope;
 use floem::views::DragWindowArea;
+use xvc_core::{MENU_PADDING, MENU_RULE, menu_rule};
 
 use crate::app::{App, Tab};
 use crate::theme::{
@@ -178,8 +176,6 @@ pub struct Menu {
 
 impl Menu {
     const ROW: f64 = 28.0;
-    const RULE: f64 = 11.0;
-    const PADDING: f64 = 5.0;
 
     pub fn new(at: Point) -> Self {
         Self { at, width: 248.0, lines: Vec::new() }
@@ -223,8 +219,8 @@ impl Menu {
 
     /// Where it is all in view.
     fn place(&self, window: Size) -> Point {
-        let height = |line: &Line| if matches!(line, Line::Rule) { Self::RULE } else { Self::ROW };
-        let height = self.lines.iter().map(height).sum::<f64>() + 2.0 * Self::PADDING;
+        let height = |line: &Line| if matches!(line, Line::Rule) { MENU_RULE } else { Self::ROW };
+        let height = self.lines.iter().map(height).sum::<f64>() + 2.0 * MENU_PADDING;
         let fit = |at: f64, size: f64, room: f64| at.min(room - size - theme::GAP).max(theme::GAP);
         Point::new(fit(self.at.x, self.width, window.width), fit(self.at.y, height, window.height))
     }
@@ -240,25 +236,20 @@ pub fn menu(app: App) -> impl IntoView {
 fn menu_panel(app: App, menu: Menu) -> impl IntoView {
     let at = menu.place(app.window_size());
     let (mut views, mut rows) = (Vec::new(), Vec::<ViewId>::new());
-    let current = Rc::new(Cell::new(0));
     // The keyboard starts at the first one, or at the accent there is now.
     let mut start = 0;
     for line in menu.lines {
         let Line::Item { label, note, accent, action } = line else {
-            let rule = Empty::new().style(move |s| {
-                s.width_full().height(1.0).margin_vert((Menu::RULE - 1.0) / 2.0).background(app.colors().border)
-            });
-            views.push(rule.into_any());
+            views.push(menu_rule().into_any());
             continue;
         };
-        let (index, focused) = (rows.len(), current.clone());
         let choose = move || {
             app.close_menu();
             action();
         };
         let is_chosen = accent.is_some_and(|accent| std::ptr::eq(accent, app.accent.get_untracked()));
         if is_chosen {
-            start = index;
+            start = rows.len();
         }
         // Only where it is shown. A view that never gets into the window is never freed.
         let check = is_chosen
@@ -278,38 +269,9 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
                     node.set_toggled(is_chosen.into());
                 }
             })
-            .on_event_cont(listener::FocusGained, move |_, _| focused.set(index))
             .style(move |s| s.font_size(12.5).focus(|s| s.background(app.colors().selected)));
         rows.push(row.view_id());
         views.push(row.into_any());
     }
-    let start = rows[start];
-    Timer::next_frame(move || start.request_focus());
-    let key = move |pressed: &KeyboardEvent| {
-        let to = match pressed.key {
-            Key::Named(NamedKey::Escape) => {
-                app.close_menu();
-                return EventPropagation::Stop;
-            }
-            Key::Named(NamedKey::ArrowDown) => current.get() + 1,
-            Key::Named(NamedKey::ArrowUp) => current.get() + rows.len() - 1,
-            _ => return EventPropagation::Continue,
-        };
-        rows[to % rows.len()].request_focus();
-        EventPropagation::Stop
-    };
-    Stack::vertical()
-        .children(views)
-        .on_event(listener::KeyDown, move |_, pressed| key(&pressed.event))
-        .on_event_stop(listener::PointerDown, |_, _| ())
-        .accessible_role(Role::Menu)
-        .style(move |s| {
-            s.apply(theme::raised())
-                .absolute()
-                .inset_left(at.x)
-                .inset_top(at.y)
-                .width(menu.width)
-                .padding(Menu::PADDING)
-                .focus_scope(FocusScope::new().contain(true))
-        })
+    xvc_core::menu(at, menu.width, views, rows, start, move || app.close_menu())
 }

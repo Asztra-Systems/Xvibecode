@@ -975,6 +975,10 @@ fn a_menu_is_used_from_the_keyboard_and_gives_it_back() {
     assert!(is_open(&test), "the name in the title bar opens the folders");
     test.write("x");
     assert!(!unsaved(&file), "what is typed at the menu stays out of the file");
+    // A press between its rows and its edge chooses nothing, and leaves it the keyboard.
+    test.window.click(60.0, 45.0);
+    test.settle();
+    assert!(is_open(&test));
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
     assert!(!is_open(&test));
     test.write("x");
