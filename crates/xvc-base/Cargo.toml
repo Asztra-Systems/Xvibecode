@@ -21,6 +21,7 @@ disposable = []
 # knows the size of the Recycle Bin, and ends processes together with what they started.
 # The standard library can do none of it.
 windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
