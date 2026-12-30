@@ -240,7 +240,7 @@ The first search over files that were made a moment before took about 25 s with 
 **Files**
 
 - Only UTF-8 text up to 16 MB opens. Other encodings, binary files and files with old Mac line endings are declined.
-- Between the last look at a file and its replacement by a save, a change of another program could be missed. That takes a moment.
+- If another program writes a file at the very moment it is saved here, its version stays, and yours is still unsaved. On a drive without hard links, such as many sticks, the file is not there for a moment during a save.
 - While a folder is open here, the folders around it cannot be renamed by any program. Windows does not allow that for a folder that is watched. A folder in which a terminal runs cannot be renamed or moved either.
 - Network drives may not tell of changes. **F5** and returning to the window work without that.
 - A name that is taken can be kept beside the other one or not at all. There is no way to replace a file.

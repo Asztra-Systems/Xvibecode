@@ -152,7 +152,7 @@ Click a file in the explorer to open it in a tab, beside the file you used last.
 
 **Tab** moves the lines you have selected to the right and **Shift+Tab** to the left. A step is what the file already uses: a tab, or two, three or four spaces. A file without any gets four spaces. Without a selection, **Tab** fills up to the next step and **Shift+Tab** moves the line. With several cursors or selections, it applies to each.
 
-Saving is always up to you. A save keeps the file's line endings, byte order mark and permissions. The new version is written beside the file and then takes its place. If you keep typing during a save, the later text stays unsaved.
+Saving is always up to you. A save keeps the file's line endings, byte order mark and permissions. The new version is written beside the file and then takes its place. If another program writes the file at the same moment, its version stays and you are asked, as [below](#when-another-program-changes-something). While another program holds the file, a save waits for up to about half a second. If you keep typing during a save, the later text stays unsaved.
 
 ### When another program changes something
 
