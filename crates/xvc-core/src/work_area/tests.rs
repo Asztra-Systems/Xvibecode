@@ -50,6 +50,9 @@ struct Labels {
     standing_out: RwSignal<Option<GroupKey>>,
     /// What was in front as a tab was about to be dropped.
     left: RwSignal<Vec<(Key, Vec<Key>)>>,
+    /// It reads this for all that it is asked and told, and counts how often that is.
+    mood: RwSignal<usize>,
+    heard: RwSignal<usize>,
 }
 
 impl Labels {
@@ -62,7 +65,14 @@ impl Labels {
             returned: RwSignal::new(0),
             standing_out: RwSignal::new(None),
             left: RwSignal::new(Vec::new()),
+            mood: RwSignal::new(0),
+            heard: RwSignal::new(0),
         }
+    }
+
+    fn hear(self) {
+        self.mood.get();
+        self.heard.update(|count| *count += 1);
     }
 
     fn body_of(self, tab: Key) -> Body {
@@ -76,10 +86,12 @@ impl TabHost for Labels {
     }
 
     fn face(self, tab: Key) -> Face {
+        self.hear();
         plain(tab, memo(|| true))
     }
 
     fn body(self, tab: Key, is_shown: Memo<bool>) -> AnyView {
+        self.hear();
         let clicks = RwSignal::new(0);
         let label = Label::new(move || format!("{} clicks", clicks.get()));
         let view = label.view_id();
@@ -92,10 +104,12 @@ impl TabHost for Labels {
     }
 
     fn bar(self, _: GroupKey) -> Option<AnyView> {
+        self.hear();
         None
     }
 
     fn nothing(self) -> AnyView {
+        self.hear();
         Label::new("Nothing is open").into_any()
     }
 
@@ -104,19 +118,23 @@ impl TabHost for Labels {
     }
 
     fn choose(self, tab: Key) {
+        self.hear();
         self.dock.show(tab);
         self.focus(tab);
     }
 
     fn leave_for(self, tab: Key) {
-        self.left.update(|left| left.push((tab, self.dock.layout.with_untracked(Layout::in_front))));
+        self.hear();
+        self.left.update(|left| left.push((tab, self.dock.layout.with(Layout::in_front))));
     }
 
     fn focus(self, tab: Key) {
+        self.hear();
         Timer::next_frame(move || self.body_of(tab).view.request_focus());
     }
 
     fn return_keyboard(self) {
+        self.hear();
         self.returned.update(|count| *count += 1);
         if let Some(view) = self.keyboard.get_untracked() {
             view.request_focus();
@@ -124,14 +142,17 @@ impl TabHost for Labels {
     }
 
     fn came_up(self, tab: Key) {
+        self.hear();
         self.came_up.update(|tabs| tabs.push(tab));
     }
 
     fn close(self, tab: Key) {
+        self.hear();
         self.dock.remove(&[tab]);
     }
 
     fn menu(self, _: Point, tab: Key) {
+        self.hear();
         self.dock.put(tab, Target::Around(Side::Below));
     }
 }
@@ -523,6 +544,48 @@ fn a_program_knows_what_is_in_front_before_a_tab_is_dropped() {
     test.pull(2, Point::new(-20.0, 300.0));
     test.drop(Point::new(-20.0, 300.0));
     assert_eq!(test.host.left.get_untracked().len(), 1);
+}
+
+#[test]
+fn what_a_program_reads_when_it_is_asked_or_told_something_is_not_followed() {
+    let mut test = Test::new(RULES, &[1, 2, 3], Labels::new);
+    /// Nothing is heard, and nothing in the window has to be done, when that changes.
+    #[track_caller]
+    fn is_left_alone(test: &mut Test<Labels>) {
+        // What has begun ends first, such as a tab that comes into view.
+        test.window.advance_clock(Duration::from_secs(1));
+        test.settle();
+        let heard = test.host.heard.get_untracked();
+        test.window.counts();
+        test.host.mood.update(|mood| *mood += 1);
+        test.settle();
+        assert_eq!((test.host.heard.get_untracked(), test.window.counts().effect_runs), (heard, 0));
+    }
+    is_left_alone(&mut test);
+    // A click, a menu and the button that closes one. The one behind it comes up.
+    test.click(test.name(1));
+    let name = test.name(2);
+    test.window.secondary_click(name.x, name.y);
+    test.settle();
+    test.click(test.close_button(1));
+    assert_eq!((test.layout().tabs(), test.host.came_up.get_untracked()), (vec![3, 2], vec![1, 2, 3]));
+    is_left_alone(&mut test);
+    // A tab that is held, let go of and dropped.
+    let at = test.side(2, None);
+    test.pull(3, at);
+    is_left_alone(&mut test);
+    test.dock().cancel();
+    test.drop(at);
+    assert_eq!(test.host.returned.get_untracked(), 1);
+    is_left_alone(&mut test);
+    test.pull(3, at);
+    test.drop(at);
+    assert_eq!(test.host.left.get_untracked().len(), 1);
+    is_left_alone(&mut test);
+    test.dock().remove(&[2, 3]);
+    test.settle();
+    assert!(test.says(Role::Label).contains(&"Nothing is open".into()));
+    is_left_alone(&mut test);
 }
 
 #[test]

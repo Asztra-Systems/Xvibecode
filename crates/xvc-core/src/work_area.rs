@@ -23,6 +23,10 @@ use crate::palette::palette;
 
 /// The program, as its work area sees it. It is asked what a tab is, and told what someone wants
 /// done to it. Every tab in the dock has to be one that it knows.
+///
+/// What the program reads in one of these is not followed, so nothing is asked or told again when
+/// that changes. Two are followed on purpose: [`outline`](Self::outline), and the memos that
+/// [`face`](Self::face) returns.
 pub trait TabHost: Copy + 'static {
     fn dock(self) -> Dock;
 
@@ -108,14 +112,14 @@ pub fn work_area<H: TabHost>(host: H) -> impl IntoView {
     Effect::new(move |is_later: Option<bool>| {
         dock.let_go.track();
         if is_later.is_some() {
-            host.return_keyboard();
+            Effect::untrack(|| host.return_keyboard());
         }
         true
     });
     let layer = || Stack::new().style(|s| s.absolute().inset(0.0).pointer_events_none());
     let work = Stack::new().children((
-        layer().keyed_children(move || groups.get(), |key| *key, move |key| group(host, key)),
-        scoped(layer()).keyed_children(move || tabs.get(), |tab| *tab, move |tab| body(host, tab)),
+        layer().keyed_children(move || groups.get(), |key| *key, move |key| Effect::untrack(|| group(host, key))),
+        scoped(layer()).keyed_children(move || tabs.get(), |tab| *tab, move |tab| Effect::untrack(|| body(host, tab))),
         layer().keyed_children(move || dividers.get(), |key| *key, move |key| divider(dock, key)),
     ));
     dock.work.set(Some(work.view_id()));
@@ -144,7 +148,8 @@ fn group<H: TabHost>(host: H, key: GroupKey) -> impl IntoView {
     let is_empty =
         Memo::new(move |_| dock.layout.with(|layout| layout.group(key).is_none_or(|group| group.tabs.is_empty())));
     // Only the last one there is can be empty.
-    let empty = move || is_empty.get().then(|| host.nothing()).into_iter().collect::<Vec<_>>();
+    let nothing = move || Effect::untrack(|| host.nothing());
+    let empty = move || is_empty.get().then(nothing).into_iter().collect::<Vec<_>>();
     let empty = scoped(Stack::new()).children(empty).style(move |s| {
         s.width_full()
             .flex_grow(1.0)
@@ -176,7 +181,7 @@ fn body<H: TabHost>(host: H, tab: Key) -> impl IntoView {
     Effect::new(move |before: Option<bool>| {
         let is_shown = is_shown.get();
         if is_shown && before == Some(false) {
-            host.came_up(tab);
+            Effect::untrack(|| host.came_up(tab));
         }
         is_shown
     });
@@ -205,8 +210,9 @@ fn row<H: TabHost>(host: H, key: GroupKey, is_empty: Memo<bool>) -> impl IntoVie
     let dock = host.dock();
     let width = RwSignal::new(0.0);
     let tabs = Memo::new(move |_| dock.layout.with(|layout| layout.group(key).map(|group| group.tabs.clone())));
+    let view = move |id| Effect::untrack(|| tab(host, key, id, width));
     let row = scoped(Stack::horizontal())
-        .keyed_children(move || tabs.get().unwrap_or_default(), |tab| *tab, move |id| tab(host, key, id, width))
+        .keyed_children(move || tabs.get().unwrap_or_default(), |tab| *tab, view)
         .style(|s| s.height_full());
     let id = row.view_id();
     dock.rows.update(|rows| {
@@ -396,7 +402,7 @@ pub fn held_tab<H: TabHost>(host: H) -> impl IntoView {
     let all = Stack::new();
     let id = all.view_id();
     let label = move |tab: Key| {
-        let Face { sign, name, .. } = host.face(tab);
+        let Face { sign, name, .. } = Effect::untrack(|| host.face(tab));
         let name = Label::new(move || name.get()).style(|s| s.apply(semibold()).apply(shortened()).max_width(200.0));
         Stack::horizontal().children((sign, name)).style(move |s| {
             let at = dock.held.with(|held| held.map_or(Point::ZERO, |held| held.at));
