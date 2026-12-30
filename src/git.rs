@@ -247,14 +247,15 @@ impl Place {
             }
         };
         *stop.running.lock().unwrap() = None;
-        let (text, said) = (text.take(), said.take());
+        let ((text, is_more), (said, _)) = (text.take(), said.take());
         if stop.is_stopped() {
             return Err(Problem::Stopped);
         }
         let ended = ended.map_err(|error| Problem::failed(error.to_string()))?;
         match ended.code() {
             _ if is_cut => Ok(Output { text, is_cut }),
-            Some(code) if call.fine.contains(&code) => Ok(Output { text, is_cut }),
+            // It may have ended before anybody saw that it says too much.
+            Some(code) if call.fine.contains(&code) => Ok(Output { text, is_cut: is_more }),
             _ => {
                 let said = if said.iter().all(u8::is_ascii_whitespace) { text } else { said };
                 Err(explain(&String::from_utf8_lossy(&said)))
@@ -457,11 +458,13 @@ impl Gathered {
         self.text.lock().unwrap().len() > self.most
     }
 
-    fn take(self) -> Vec<u8> {
+    /// With whether there was more than was wanted.
+    fn take(self) -> (Vec<u8>, bool) {
         _ = self.done.recv_timeout(LINGER);
         let mut text = std::mem::take(&mut *self.text.lock().unwrap());
+        let is_more = text.len() > self.most;
         text.truncate(self.most);
-        text
+        (text, is_more)
     }
 }
 
@@ -1337,6 +1340,12 @@ pub mod tests {
         test.diff(&place, "a.txt", &Side::Unstaged);
         place.remotes(&test.stop).unwrap();
         assert_eq!(state(), before);
+    }
+
+    #[test]
+    fn what_was_cut_off_is_never_taken_for_all_of_it() {
+        let take = |most| gather(Some(&b"four"[..]), most).take();
+        assert_eq!((take(4), take(3)), ((b"four".to_vec(), false), (b"fou".to_vec(), true)));
     }
 
     #[test]
