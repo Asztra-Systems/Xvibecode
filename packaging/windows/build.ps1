@@ -25,6 +25,10 @@ try {
     # Features can differ only in case, which PowerShell does not take. Nothing here needs them.
     $meta = $meta -join '' -replace '"features":\{[^}]*\}', '"features":{}' | ConvertFrom-Json
     $version = ($meta.packages | Where-Object name -EQ 'xvibecode').version
+    # A program with the fence for tests would start for nobody.
+    $base = Invoke-Cargo tree --locked --target $target --edges normal --prefix none --format '{p} {f}' |
+        Where-Object { $_ -like 'xvc-base v*' }
+    if (-not $base -or $base -match '\bdisposable\b') { throw 'xvc-base would be built for tests, with its feature "disposable".' }
     # Rust notes the place of every source for its messages. The folders of whoever runs this stay out of them.
     $flags = "'--remap-path-prefix=$HOME=~', '--remap-path-prefix=$root=xvibecode'"
     Invoke-Cargo build --release --locked --target $target --target-dir target --config "target.$target.rustflags=[$flags]"
