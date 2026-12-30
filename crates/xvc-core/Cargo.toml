@@ -1,0 +1,26 @@
+[package]
+name = "xvc-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "Apache-2.0"
+description = "The foundation of a native desktop program on Floem: how it starts, looks and arranges what is open."
+authors = ["Asztra Systems"]
+publish = false
+
+[dependencies]
+# One pinned revision. Every program on this crate names the same one.
+floem = { git = "https://github.com/lapce/floem", rev = "80b5d76166c93e3a486020848437409f23d5d038" }
+
+[target.'cfg(windows)'.dependencies]
+# Asks whether OpenGL can draw the window. Floem draws with it already.
+wgpu = { version = "27", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_OpenGL",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints.rust]
+unsafe_code = "deny"

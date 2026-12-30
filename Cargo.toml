@@ -1,3 +1,8 @@
+[workspace]
+members = ["crates/xvc-base", "crates/xvc-core"]
+# So that a plain `cargo test` runs the tests of all three.
+default-members = [".", "crates/xvc-base", "crates/xvc-core"]
+
 [package]
 name = "xvibecode"
 version = "0.1.0"
@@ -9,6 +14,9 @@ repository = "https://github.com/Asztra-Systems/Xvibecode"
 publish = false
 
 [dependencies]
+xvc-base = { path = "crates/xvc-base" }
+xvc-core = { path = "crates/xvc-core" }
+
 # One pinned revision, the same as eXposition. The editor and undo behavior
 # this application relies on is checked against it.
 floem = { git = "https://github.com/lapce/floem", rev = "80b5d76166c93e3a486020848437409f23d5d038" }
@@ -85,6 +93,8 @@ debug = false
 # is as fast as without this, and a tenth smaller.
 [profile.release.package]
 xvibecode = { opt-level = "s" }
+xvc-base = { opt-level = "s" }
+xvc-core = { opt-level = "s" }
 floem = { opt-level = "s" }
 floem_style = { opt-level = "s" }
 naga = { opt-level = "s" }

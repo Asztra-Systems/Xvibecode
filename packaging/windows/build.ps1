@@ -36,7 +36,7 @@ try {
     # Everything that is linked into the program, with the licenses that came with it.
     $names = Invoke-Cargo tree --locked --target $target --edges 'normal,no-proc-macro' --prefix none --no-dedupe --format '{p}' |
         ForEach-Object { ($_ -split ' ')[0..1] -join ' ' } | Sort-Object -Unique
-    $crates = $meta.packages | Where-Object { $_.name -ne 'xvibecode' -and $names -contains "$($_.name) v$($_.version)" } |
+    $crates = $meta.packages | Where-Object { $_.source -and $names -contains "$($_.name) v$($_.version)" } |
         Sort-Object name, version
     $texts = [ordered]@{}
     $list = foreach ($crate in $crates) {
