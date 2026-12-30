@@ -409,7 +409,7 @@ fn paste(app: App, terminal: &Rc<Terminal>) {
     let mode = *terminal.grid.lock().mode();
     let has_lines = text.trim_end_matches(['\r', '\n']).contains('\n');
     if has_lines && !mode.contains(TermMode::BRACKETED_PASTE) {
-        app.question.set(Some(Question::Paste(terminal.clone(), text)));
+        app.bring_up(Question::Paste(terminal.clone(), text));
     } else {
         terminal.type_in(keys::paste(&text, mode));
     }

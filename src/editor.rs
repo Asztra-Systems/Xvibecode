@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -203,16 +203,23 @@ impl OpenFile {
         let (new, file) = (self.contents(), self.clone());
         // What was written comes back with the answer. An edit made since then
         // differs from it and so stays unsaved.
-        let write = move || disk::save(&path, &new, &expected).map(|()| new);
-        background(self.scope, write, move |result| file.saved(result));
+        let write = move || {
+            let result = disk::save(&path, &new, &expected).map(|()| new);
+            (path, result)
+        };
+        background(self.scope, write, move |(path, result)| file.saved(&path, result));
     }
 
-    fn saved(self: &Rc<Self>, result: Result<Contents, Trouble>) {
+    fn saved(self: &Rc<Self>, path: &Path, result: Result<Contents, Trouble>) {
         self.saving.set(false);
         let succeeded = result.is_ok();
         match result {
             Ok(written) => self.settle(written),
             Err(trouble) => {
+                // The file had gone to another place already. What goes on there has this to do as well.
+                if trouble == Trouble::Missing && self.path.with_untracked(|now| now != path) {
+                    self.save_again.set(true);
+                }
                 self.trouble.set(Some(trouble));
                 self.compare();
             }

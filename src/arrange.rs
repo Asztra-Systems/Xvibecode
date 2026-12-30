@@ -95,7 +95,7 @@ impl App {
         if self.question.with_untracked(Option::is_some) {
             return self.notice.set(Some("Nothing was done to the files, as there was another question.".into()));
         }
-        self.question.set(Some(Question::Ask(ask)));
+        self.bring_up(Question::Ask(ask));
     }
 
     // Names

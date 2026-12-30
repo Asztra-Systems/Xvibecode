@@ -111,7 +111,7 @@ impl Quick {
     }
 
     /// Nothing of it stays.
-    fn close(self) {
+    pub fn close(self) {
         self.is_open.set(false);
         self.stop();
         self.hits.set(Rc::default());

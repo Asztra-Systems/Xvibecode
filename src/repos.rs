@@ -656,7 +656,7 @@ impl App {
     }
 
     pub fn ask_git(self, what: String, details: String, choices: Vec<Choice>) {
-        self.question.set(Some(Question::Ask(Ask { what, details, is_careful: true, choices })));
+        self.bring_up(Question::Ask(Ask { what, details, is_careful: true, choices }));
     }
 
     /// Stage these as they are on disk now. For one in conflict that says that it is solved,

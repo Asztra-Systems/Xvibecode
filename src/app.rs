@@ -281,6 +281,13 @@ impl App {
         }
     }
 
+    /// Ask something. It takes the place of what is over the window, which would have no keyboard afterwards.
+    pub fn bring_up(self, question: Question) {
+        self.menu.set(None);
+        self.quick.close();
+        self.question.set(Some(question));
+    }
+
     pub fn open_menu(self, menu: Menu) {
         self.menu.set(Some(menu));
     }
@@ -798,7 +805,7 @@ impl App {
     /// Every shell starts here, and none in a folder that is not trusted.
     fn open_terminal(self, launch: Launch) {
         if launch.root.trust.get_untracked() != Some(true) {
-            return self.question.set(Some(Question::Trust(launch)));
+            return self.bring_up(Question::Trust(launch));
         }
         let Launch { root, folder, shell, shown } = launch;
         let target = match shown {
@@ -1057,7 +1064,7 @@ impl App {
             self.finish_closing(closing);
             return true;
         }
-        self.question.set(Some(Question::Close { closing, files, terminals }));
+        self.bring_up(Question::Close { closing, files, terminals });
         false
     }
 

@@ -412,7 +412,8 @@ fn a_file_that_is_renamed_during_a_save_is_saved_once_at_a_time() {
     let mut test = Test::new();
     let (file, told) = (test.file("left/app", "src/main.rs"), Rc::new(RefCell::new(Vec::new())));
     for letter in ["a", "b"] {
-        test.window.key_press(Key::Character(letter.into()), Code::Unidentified, Modifiers::default());
+        // A key would also let the window hear of the first save, if that is done by then.
+        file.editor().unwrap().receive_char(letter);
         let told = told.clone();
         file.save(move |is_saved| told.borrow_mut().push(is_saved));
     }
@@ -423,6 +424,21 @@ fn a_file_that_is_renamed_during_a_save_is_saved_once_at_a_time() {
     assert_eq!(test.disk("left/app/src/other.rs"), "ab// left\nfn main() {}\n");
     assert!(!test.path("left/app/src/main.rs").exists());
     assert_eq!(*told.borrow(), [true, true], "both hear of it once all of it is on disk");
+}
+
+#[test]
+fn a_save_that_comes_too_late_for_a_rename_goes_along() {
+    let mut test = Test::new();
+    let (file, told) = (test.file("left/app", "src/main.rs"), Rc::new(Cell::new(None)));
+    test.write("a");
+    fs::rename(test.path("left/app/src/main.rs"), test.path("left/app/src/other.rs")).unwrap();
+    let answer = told.clone();
+    file.save(move |is_saved| answer.set(Some(is_saved)));
+    file.follow((file.path.get_untracked().with_file_name("other.rs"), file.root.get_untracked()));
+    test.settle();
+    assert_eq!((file.trouble.get_untracked(), unsaved(&file), told.get()), (None, false, Some(true)));
+    assert_eq!(test.disk("left/app/src/other.rs"), "a// left\nfn main() {}\n");
+    assert!(!test.path("left/app/src/main.rs").exists());
 }
 
 #[test]
@@ -1998,6 +2014,12 @@ fn a_question_has_the_keyboard_whatever_comes_to_the_front() {
     test.key(Key::Named(NamedKey::Escape), Modifiers::default());
     assert!(!test.is_asked() && left.is_live() && right.has_keyboard.get_untracked(), "back to where it was");
     assert_eq!(test.app.current.get_untracked(), Some(right.id));
+    // It takes the place of a menu, or nothing would have the keyboard after it.
+    test.app.open_menu(crate::frame::Menu::new(Point::new(300.0, 300.0)).item("Nothing", "", || ()));
+    test.settle();
+    middle(&mut test);
+    test.key(Key::Named(NamedKey::Escape), Modifiers::default());
+    assert!(!test.is_asked() && test.app.menu.with_untracked(Option::is_none) && right.has_keyboard.get_untracked());
     middle(&mut test);
     test.app.show(left.id);
     test.settle();
