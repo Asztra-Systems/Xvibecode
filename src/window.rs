@@ -45,7 +45,8 @@ pub fn view(app: App) -> impl IntoView {
             .apply_if(!shows_folders(), |s| s.hide())
     });
     let drag = move |at: Point| width.set((at.x - 1.5 * theme::GAP).clamp(EXPLORER.1, EXPLORER.2));
-    let grip = grip(true, "Resize the explorer", drag).style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
+    let grip = grip(true, "Resize the explorer", drag, move || app.return_keyboard())
+        .style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
     let panes = Stack::horizontal()
         .children((sidebar, grip, work(app)))
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(theme::GAP));
@@ -323,7 +324,7 @@ fn divider(app: App, key: Part) -> impl IntoView {
         let to = to - work.visual_rect_no_clip().origin().to_vec2();
         app.layout.update(|layout| layout.resize(&divider, to));
     };
-    grip(is_row, "Resize the groups", drag).style(move |s| match place.get() {
+    grip(is_row, "Resize the groups", drag, move || app.return_keyboard()).style(move |s| match place.get() {
         Some(divider) => s.apply(at(divider.place)),
         None => s.hide(),
     })
