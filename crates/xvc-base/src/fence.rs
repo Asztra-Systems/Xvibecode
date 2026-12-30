@@ -106,7 +106,7 @@ fn free_place(bin: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Expected, WriteError, create_file, recycle, replace_file};
+    use crate::{Expected, Older, WriteError, create_file, replace_file};
 
     /// A folder that is thrown away as well, but is not where tests may write.
     fn outside() -> tempfile::TempDir {
@@ -161,7 +161,7 @@ mod tests {
         assert!(is_refused(&create_file(&outside.path().join("new.txt"), text()).unwrap_err()));
         assert!(is_refused(&move_without_replacing(&own, &outside.path().join("new.txt")).unwrap_err()));
         assert!(is_refused(&move_without_replacing(&theirs, &inside.path().join("new.txt")).unwrap_err()));
-        let said = recycle(&theirs);
+        let said = crate::recycle(&theirs, Older::Stay);
         assert!(matches!(&said, Err(Kept::Io(error)) if is_refused(error)), "{said:?}");
         assert_eq!((fs::read(&own).unwrap(), fs::read(&theirs).unwrap()), (b"own".to_vec(), b"theirs".to_vec()));
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
@@ -174,7 +174,7 @@ mod tests {
         fs::create_dir(path.parent().unwrap()).unwrap();
         for text in ["one", "two"] {
             fs::write(&path, text).unwrap();
-            recycle(&path).unwrap();
+            crate::recycle(&path, Older::Stay).unwrap();
             assert!(!path.exists());
         }
         let bin = bin(&path).unwrap();
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(["0", "1"].map(|place| fs::read(bin.join(place).join("a.txt")).unwrap()), [b"one", b"two"]);
         fs::write(&path, "three").unwrap();
         fs::write(bin.join("refuses"), "").unwrap();
-        assert!(matches!(recycle(&path), Err(Kept::NoBin)));
+        assert!(matches!(crate::recycle(&path, Older::Stay), Err(Kept::NoBin)));
         assert_eq!(fs::read(&path).unwrap(), b"three");
     }
 

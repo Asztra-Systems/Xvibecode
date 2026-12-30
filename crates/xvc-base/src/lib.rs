@@ -9,4 +9,4 @@ mod recycle;
 
 pub use family::{Family, Leftover};
 pub use files::{Expected, WriteError, create_file, move_without_replacing, patiently, replace_file};
-pub use recycle::{Kept, recycle, recycle_all};
+pub use recycle::{Kept, Older, recycle, recycle_all};

@@ -10,8 +10,8 @@ use crate::fence;
 pub enum Kept {
     /// It would be deleted for good, or nobody can tell. It was left alone.
     NoBin,
-    /// The bin has less room left than it needs. Windows would delete it for good, or older things in there for it. It
-    /// was left alone.
+    /// The bin has less room than it needs. Windows would delete it for good, or older things in there that may not go.
+    /// It was left alone.
     NoRoom,
     /// Its path, or one in it, is longer than the shell takes. It was left alone.
     TooLong,
@@ -29,8 +29,8 @@ impl std::fmt::Display for Kept {
         f.write_str(match self {
             Self::NoBin => "Its drive has no Recycle Bin that is sure to keep it.",
             Self::NoRoom => {
-                "The Recycle Bin has too little room left for it, and Windows would delete something for good. Empty \
-                 the bin or make it larger."
+                "The Recycle Bin has too little room for it, and Windows would delete something for good. Make \
+                 the bin larger, or empty it."
             }
             Self::TooLong => "Its path, or that of something in it, is too long for the Recycle Bin.",
             Self::InUse => "It is in use by another program, or protected.",
@@ -43,20 +43,30 @@ impl std::fmt::Display for Kept {
 
 impl std::error::Error for Kept {}
 
+/// What becomes of the older things in the Recycle Bin when it has no room left for a new one. Windows deletes them for
+/// good to make some, and a bin that nobody empties is full at some time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Older {
+    /// They stay, so the new one does not go there.
+    Stay,
+    /// They may go, as when a file is deleted in the File Explorer.
+    MayGo,
+}
+
 /// Put a file or a folder in the Recycle Bin, or leave it alone if it is not certain that it can be restored from
 /// there. A build for tests has [another bin](fence::bin).
-pub fn recycle(path: &Path) -> Result<(), Kept> {
-    recycle_all(&[path.to_path_buf()]).pop().unwrap_or(Err(Kept::Stopped))
+pub fn recycle(path: &Path, older: Older) -> Result<(), Kept> {
+    recycle_all(&[path.to_path_buf()], older).pop().unwrap_or(Err(Kept::Stopped))
 }
 
 /// The same for several, none of which is in another one. Each has its own answer, in the same order, and one that
 /// stays does not keep the others from going. This is several times as fast as one call for each.
-pub fn recycle_all(paths: &[PathBuf]) -> Vec<Result<(), Kept>> {
+pub fn recycle_all(paths: &[PathBuf], older: Older) -> Vec<Result<(), Kept>> {
     if fence::IS_ON {
         return paths.iter().map(|path| fence::recycle(path)).collect();
     }
     #[cfg(windows)]
-    return bin::recycle(paths);
+    return bin::recycle(paths, older);
     #[cfg(not(windows))]
     paths.iter().map(|_| Err(Kept::NoBin)).collect()
 }
@@ -87,18 +97,19 @@ mod bin {
     use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
     use windows_sys::Win32::System::Registry::HKEY;
 
-    use super::Kept;
+    use super::{Kept, Older};
 
     /// The most letters of a path that the shell takes.
     const LONGEST: usize = 259;
 
-    pub fn recycle(paths: &[PathBuf]) -> Vec<std::result::Result<(), Kept>> {
+    pub fn recycle(paths: &[PathBuf], older: Older) -> Vec<std::result::Result<(), Kept>> {
         let work = || {
+            let mut bins = Bins { older, known: HashMap::new() };
             // SAFETY: This thread was made for this. It starts COM once, and ends it after the last use of what it
             // got from there.
             let started = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
             // SAFETY: COM runs here if this is reached.
-            let done = put(paths, &mut Bins::default(), |items| started.ok().and_then(|()| unsafe { delete(items) }));
+            let done = put(paths, &mut bins, |items| started.ok().and_then(|()| unsafe { delete(items) }));
             if started.is_ok() {
                 // SAFETY: As above.
                 unsafe { CoUninitialize() };
@@ -156,15 +167,18 @@ mod bin {
 
     /// The bin of each drive that something was on. What is in one is only asked for once, as Windows may have to look
     /// through all of it, and is counted from then on.
-    #[derive(Default)]
-    pub struct Bins(pub HashMap<Vec<u16>, Option<Bin>>);
+    pub struct Bins {
+        pub older: Older,
+        pub known: HashMap<Vec<u16>, Option<Bin>>,
+    }
 
     impl Bins {
         /// Keep room for this. The answer is its path as the shell takes it.
         fn admit(&mut self, path: &Path) -> std::result::Result<PathBuf, Kept> {
             let path = plain(path)?;
             let drive = drive_of(&path).ok_or(Kept::NoBin)?;
-            let bin = self.0.entry(drive).or_insert_with_key(|drive| Bin::of(drive)).as_mut().ok_or(Kept::NoBin)?;
+            let bin = self.known.entry(drive).or_insert_with_key(|drive| Bin::of(drive, self.older));
+            let bin = bin.as_mut().ok_or(Kept::NoBin)?;
             bin.used += bin.room_for(&path)?;
             Ok(path)
         }
@@ -213,7 +227,7 @@ mod bin {
     /// The Recycle Bin of one volume, as the user set it.
     #[derive(Debug)]
     pub struct Bin {
-        /// How much it can hold and how much is in it, in bytes.
+        /// How much it can hold and how much of what is in it has to stay, in bytes.
         pub most: u64,
         pub used: u64,
         /// Everything is deleted for good at once.
@@ -221,8 +235,8 @@ mod bin {
     }
 
     impl Bin {
-        /// The size of a file or a whole folder that certainly fits. Windows deletes for good what is larger than the
-        /// bin, and makes room for the rest by deleting older things for good.
+        /// The size of a file or a whole folder that certainly fits beside what has to stay. Windows deletes for good
+        /// what is larger than the bin, and makes room for the rest by deleting the oldest things for good.
         pub fn room_for(&self, path: &Path) -> std::result::Result<u64, Kept> {
             if self.is_off {
                 return Err(Kept::NoBin);
@@ -234,7 +248,7 @@ mod bin {
         }
 
         /// Nothing if a volume has none or not all of this is known, as one on which Windows has not set one up.
-        fn of(drive: &[u16]) -> Option<Self> {
+        fn of(drive: &[u16], older: Older) -> Option<Self> {
             use windows_sys::Win32::Storage::FileSystem::GetVolumeNameForVolumeMountPointW;
             use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
             let mut volume = [0; 64];
@@ -256,10 +270,16 @@ mod bin {
             let most = u64::from(number(HKEY_CURRENT_USER, &key, "MaxCapacity")?) * 1024 * 1024;
             let is_off = number(HKEY_CURRENT_USER, &key, "NukeOnDelete")? != 0
                 || policy("NoRecycleFiles").is_some_and(|value| value != 0);
-            let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
-            // SAFETY: The path of the drive ends in a zero, and the structure says its size.
-            unsafe { SHQueryRecycleBinW(PCWSTR(drive.as_ptr()), &mut info) }.ok()?;
-            Some(Self { most, used: u64::try_from(info.i64Size).ok()?, is_off })
+            let used = match older {
+                Older::MayGo => 0,
+                Older::Stay => {
+                    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+                    // SAFETY: The path of the drive ends in a zero, and the structure says its size.
+                    unsafe { SHQueryRecycleBinW(PCWSTR(drive.as_ptr()), &mut info) }.ok()?;
+                    u64::try_from(info.i64Size).ok()?
+                }
+            };
+            Some(Self { most, used, is_off })
         }
     }
 
@@ -491,8 +511,8 @@ mod tests {
     };
     use windows::core::{HRESULT, HSTRING};
 
-    use super::Kept;
     use super::bin::{Bin, Bins, Item, Seen, drive_of, guard, outcome, plain, put};
+    use super::{Kept, Older};
 
     const TO_BIN: i32 = TSF_DELETE_RECYCLE_IF_POSSIBLE.0;
 
@@ -527,7 +547,8 @@ mod tests {
             path
         });
         let drive = drive_of(folder.path()).expect("a disk of this machine");
-        (folder, paths, Bins([(drive, Some(Bin { most: 1000, used: 0, is_off: false }))].into()))
+        let bin = Bin { most: 1000, used: 0, is_off: false };
+        (folder, paths, Bins { older: Older::MayGo, known: [(drive, Some(bin))].into() })
     }
 
     /// Like Windows, which ends all of it at the first that is in use. That is every one with nothing in it.

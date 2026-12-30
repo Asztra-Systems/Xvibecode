@@ -245,7 +245,7 @@ The first search over files that were made a moment before took about 25 s with 
 - Network drives may not tell of changes. **F5** and returning to the window work without that.
 - A name that is taken can be kept beside the other one or not at all. There is no way to replace a file.
 - Links and junctions are not copied, and a line says how many were left out. There is no undo for file operations. The Recycle Bin has what was deleted.
-- The Recycle Bin takes nothing that is larger than the room left in it, as Windows would delete older things for good to make some. A full one has to be emptied first.
+- Nothing that is larger than the whole Recycle Bin can be deleted. When the bin is full, Windows deletes the oldest things in it for good to make room, as it does for the File Explorer.
 - What puts files into the Recycle Bin was replaced after the checks in the real window. The automated tests use a stand-in, so the new way was not tried with the one of Windows yet.
 - Moving to another drive copies first and then puts the original in the Recycle Bin. From a network drive or a removable one, which have none, the original stays. This computer has one drive, so only the automated tests have done that, with a stand-in for the other one.
 - Files from another program open in the work area only if they are in an open folder.

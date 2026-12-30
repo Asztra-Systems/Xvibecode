@@ -10,7 +10,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
-use xvc_base::{Kept, fence, move_without_replacing, recycle_all};
+use xvc_base::{Kept, Older, fence, move_without_replacing, recycle_all};
 
 use crate::disk::{self, Kind};
 
@@ -383,7 +383,8 @@ pub fn recycle(paths: &[PathBuf]) -> Recycled {
         }
         is_same
     });
-    let done = recycle_all(&paths);
+    // As in the File Explorer. A bin that nobody empties would soon take nothing any more.
+    let done = recycle_all(&paths, Older::MayGo);
     for (path, done) in paths.into_iter().zip(done) {
         let stays = is_there(&path);
         let why = match done {
