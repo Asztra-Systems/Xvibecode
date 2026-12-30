@@ -15,7 +15,8 @@ const STEP: f64 = 16.0;
 /// The gap between two panes, which are beside each other in a row. All of it can be
 /// dragged, and the Tab key goes to it for the arrow keys across it. `drag` is told where
 /// in the window its middle was brought, and `name` is what a screen reader says. A press on it
-/// takes the keyboard from where it was, so `let_go` is the moment to give that back.
+/// takes the keyboard from where it was, so `let_go` is the moment to give that back. It is told
+/// once for each press, whatever ends it: also when the window loses the focus or the grip goes.
 pub fn grip(
     is_row: bool,
     name: impl Into<String>,
@@ -35,12 +36,13 @@ pub fn grip(
     let drag = Rc::new(drag);
     let by_key = drag.clone();
     let end = Rc::new(move || {
-        if held.get_untracked().is_some() {
+        // The window can be gone by then.
+        if held.try_get_untracked().flatten().is_some() {
             held.set(None);
             let_go();
         }
     });
-    let lost = end.clone();
+    let (lost, unfocused, gone) = (end.clone(), end.clone(), end.clone());
     let grip = Stack::new();
     let id = grip.view_id();
     grip.children(mark)
@@ -59,8 +61,11 @@ pub fn grip(
             }
         })
         .on_event_stop(listener::PointerUp, move |_, _| end())
-        // The button can be down while something else takes the pointer.
+        // The button can be down while something else takes the pointer, while another window comes
+        // to the front, or while the grip goes.
         .on_event_cont(listener::LostPointerCapture, move |_, _| lost())
+        .on_event_cont(listener::WindowLostFocus, move |_, _| unfocused())
+        .on_cleanup(move || gone())
         .on_event_cont(listener::PointerEnter, move |_, _| hovered.set(true))
         .on_event_cont(listener::PointerLeave, move |_, _| hovered.set(false))
         .on_event(listener::KeyDown, move |_, pressed| {
@@ -96,6 +101,7 @@ mod tests {
 
     use floem::ViewId;
     use floem::accessibility::tree_update;
+    use floem::event::{Event, WindowEvent};
     use floem::headless::HeadlessHarness;
     use floem::peniko::Brush;
     use floem::style::OutlineColor;
@@ -193,5 +199,19 @@ mod tests {
         assert_eq!(test.brought.take(), [], "the button is still down");
         test.window.pointer_up(103.0, 30.0);
         assert_eq!(test.let_go.get(), 1, "only once");
+    }
+
+    #[test]
+    fn a_grip_is_let_go_of_when_the_window_loses_the_focus() {
+        let mut test = Test::new(true);
+        let leave = |test: &mut Test| _ = test.window.dispatch_event(Event::Window(WindowEvent::FocusLost));
+        leave(&mut test);
+        assert_eq!(test.let_go.get(), 0, "nothing is held");
+        test.window.pointer_down(100.0, 30.0);
+        leave(&mut test);
+        assert_eq!(test.let_go.get(), 1);
+        test.window.pointer_move(130.0, 30.0);
+        test.window.pointer_up(130.0, 30.0);
+        assert_eq!((test.brought.take(), test.let_go.get()), (vec![], 1));
     }
 }

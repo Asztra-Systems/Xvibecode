@@ -59,7 +59,7 @@ pub struct Dock {
     /// The row of tabs of each group.
     pub(crate) rows: RwSignal<HashMap<GroupKey, ViewId>>,
     pub(crate) held: RwSignal<Option<Held>>,
-    /// A tab was let go of and stays where it is.
+    /// A tab that stays where it is, or a divider, was let go of.
     pub(crate) let_go: Trigger,
 }
 

@@ -472,6 +472,34 @@ fn whatever_ends_the_hold_of_a_tab_gives_the_keyboard_back() {
 }
 
 #[test]
+fn whatever_ends_the_hold_of_a_divider_gives_the_keyboard_back() {
+    let mut test = Test::new(RULES, &[1, 2], Labels::new);
+    test.dock().put(2, Target::Beside(test.group(1), Side::Right));
+    test.settle();
+    test.click(test.side(1, None));
+    let keyboard = test.host.body_of(1).view;
+    let ends: [fn(&mut Test<Labels>); 2] = [
+        |test| _ = test.window.dispatch_event(Event::Window(WindowEvent::FocusLost)),
+        // It goes with one of the groups beside it.
+        |test| test.dock().remove(&[2]),
+    ];
+    for (count, end) in ends.iter().enumerate() {
+        let at = test.dock().places.get_untracked().dividers[0].place.center();
+        test.window.pointer_down(at.x, at.y);
+        test.settle();
+        assert!(!test.window.is_focused(keyboard), "{count}");
+        end(&mut test);
+        test.settle();
+        let layout = test.layout();
+        test.window.pointer_move(at.x - 50.0, at.y);
+        test.drop(at - Vec2::new(50.0, 0.0));
+        assert_eq!(test.layout(), layout, "{count}: it does not go on");
+        assert_eq!(test.host.returned.get_untracked(), count + 1);
+        assert!(test.window.is_focused(keyboard), "{count}");
+    }
+}
+
+#[test]
 fn a_row_with_more_tabs_than_fit_goes_on_while_one_is_held_over_its_end() {
     let tabs: Vec<_> = (1..=20).collect();
     let mut test = Test::new(RULES, &tabs, Labels::new);

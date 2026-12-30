@@ -51,7 +51,7 @@ pub trait TabHost: Copy + 'static {
     fn focus(self, tab: Key);
 
     /// Give the keyboard back to what had it last, as a press has taken it for something that is
-    /// over.
+    /// over. A question can have come up since, and keeps it.
     fn return_keyboard(self);
 
     /// What a tab shows can be seen after it could not.
@@ -112,7 +112,7 @@ pub fn work_area<H: TabHost>(host: H) -> impl IntoView {
     let work = Stack::new().children((
         layer().keyed_children(move || groups.get(), |key| *key, move |key| group(host, key)),
         scoped(layer()).keyed_children(move || tabs.get(), |tab| *tab, move |tab| body(host, tab)),
-        layer().keyed_children(move || dividers.get(), |key| *key, move |key| divider(host, key)),
+        layer().keyed_children(move || dividers.get(), |key| *key, move |key| divider(dock, key)),
     ));
     dock.work.set(Some(work.view_id()));
     work.on_event_cont(listener::LayoutChanged, move |_, layout| {
@@ -182,8 +182,7 @@ fn body<H: TabHost>(host: H, tab: Key) -> impl IntoView {
     })
 }
 
-fn divider<H: TabHost>(host: H, key: u64) -> impl IntoView {
-    let dock = host.dock();
+fn divider(dock: Dock, key: u64) -> impl IntoView {
     let place = Memo::new(move |_| dock.places.with(|places| places.divider(key)));
     let is_row = place.with_untracked(|divider| divider.is_some_and(|divider| divider.is_row));
     let drag = move |to: Point| {
@@ -191,7 +190,7 @@ fn divider<H: TabHost>(host: H, key: u64) -> impl IntoView {
         let to = to - work.visual_rect_no_clip().origin().to_vec2();
         dock.layout.update(|layout| layout.resize(&divider, to));
     };
-    grip(is_row, "Resize the groups", drag, move || host.return_keyboard()).style(move |s| match place.get() {
+    grip(is_row, "Resize the groups", drag, move || dock.let_go.notify()).style(move |s| match place.get() {
         Some(divider) => s.apply(at(divider.place)),
         None => s.hide(),
     })
