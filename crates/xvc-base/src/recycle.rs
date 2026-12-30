@@ -10,9 +10,13 @@ use crate::fence;
 pub enum Kept {
     /// It would be deleted for good, or nobody can tell. It was left alone.
     NoBin,
-    /// The bin has less room than it needs. Windows would delete it for good, or older things in there that may not go.
-    /// It was left alone.
+    /// The bin has no room for it beside older things that [stay](Older::Stay). It was left alone.
     NoRoom,
+    /// Alone, it is larger than the whole bin. Otherwise it is too large for the bin together with what was on its way
+    /// there before it. It was left alone.
+    TooLarge {
+        alone: bool,
+    },
     /// Its path, or one in it, is longer than the shell takes. It was left alone.
     TooLong,
     /// Another program has it, or it is protected.
@@ -31,6 +35,10 @@ impl std::fmt::Display for Kept {
             Self::NoRoom => {
                 "The Recycle Bin has too little room for it, and Windows would delete something for good. Make \
                  the bin larger, or empty it."
+            }
+            Self::TooLarge { alone: true } => "It is larger than the whole Recycle Bin. Make the bin larger.",
+            Self::TooLarge { alone: false } => {
+                "The Recycle Bin cannot hold it together with the others. Make the bin larger, or delete fewer at once."
             }
             Self::TooLong => "Its path, or that of something in it, is too long for the Recycle Bin.",
             Self::InUse => "It is in use by another program, or protected.",
@@ -198,7 +206,7 @@ mod bin {
             let drive = drive_of(&path).ok_or(Kept::NoBin)?;
             let bin = self.known.entry(drive).or_insert_with_key(|drive| Bin::of(drive, self.older));
             let bin = bin.as_mut().ok_or(Kept::NoBin)?;
-            bin.used += bin.room_for(&path)?;
+            bin.coming += bin.room_for(&path)?;
             Ok(path)
         }
     }
@@ -246,9 +254,10 @@ mod bin {
     /// The Recycle Bin of one volume, as the user set it.
     #[derive(Debug)]
     pub struct Bin {
-        /// How much it can hold and how much of what is in it has to stay, in bytes.
+        /// How much it can hold, how much of what is in it has to stay, and how much is on its way there, in bytes.
         pub most: u64,
-        pub used: u64,
+        pub stays: u64,
+        pub coming: u64,
         /// Everything is deleted for good at once.
         pub is_off: bool,
     }
@@ -260,10 +269,17 @@ mod bin {
             if self.is_off {
                 return Err(Kept::NoBin);
             }
-            let free = self.most.saturating_sub(self.used);
-            let mut left = free;
+            let mut left = self.most;
             take(path, &mut left)?;
-            Ok(free - left)
+            let size = self.most - left;
+            let together = self.coming + size;
+            if together > self.most {
+                Err(Kept::TooLarge { alone: false })
+            } else if together + self.stays > self.most {
+                Err(Kept::NoRoom)
+            } else {
+                Ok(size)
+            }
         }
 
         /// Nothing if a volume has none or not all of this is known, as one on which Windows has not set one up.
@@ -289,21 +305,27 @@ mod bin {
             let most = u64::from(number(HKEY_CURRENT_USER, &key, "MaxCapacity")?) * 1024 * 1024;
             let is_off = number(HKEY_CURRENT_USER, &key, "NukeOnDelete")? != 0
                 || policy("NoRecycleFiles").is_some_and(|value| value != 0);
-            let used = match older {
-                Older::MayGo => 0,
-                Older::Stay => {
-                    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
-                    // SAFETY: The path of the drive ends in a zero, and the structure says its size.
-                    unsafe { SHQueryRecycleBinW(PCWSTR(drive.as_ptr()), &mut info) }.ok()?;
-                    u64::try_from(info.i64Size).ok()?
-                }
-            };
-            Some(Self { most, used, is_off })
+            let stays = staying(older, || {
+                let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+                // SAFETY: The path of the drive ends in a zero, and the structure says its size.
+                unsafe { SHQueryRecycleBinW(PCWSTR(drive.as_ptr()), &mut info) }.ok()?;
+                u64::try_from(info.i64Size).ok()
+            })?;
+            Some(Self { most, stays, coming: 0, is_off })
         }
     }
 
-    /// Take the size of everything in `path` from what is `left`. A link is not followed, as it goes by itself. What
-    /// cannot be measured may be too large.
+    /// How much has to stay of what is in the bin, if that is known. Where all of it may go, nobody asks how much there
+    /// is, as Windows may have to look through it.
+    pub fn staying(older: Older, in_it: impl FnOnce() -> Option<u64>) -> Option<u64> {
+        match older {
+            Older::Stay => in_it(),
+            Older::MayGo => Some(0),
+        }
+    }
+
+    /// Take the size of everything in `path` from what is `left` of the whole bin. A link is not followed, as it goes by
+    /// itself. What cannot be measured may be too large.
     fn take(path: &Path, left: &mut u64) -> std::result::Result<(), Kept> {
         if is_too_long(path) {
             return Err(Kept::TooLong);
@@ -313,7 +335,7 @@ mod bin {
             let mut entries = std::fs::read_dir(path).map_err(Kept::Io)?;
             return entries.try_for_each(|entry| take(&entry.map_err(Kept::Io)?.path(), left));
         }
-        *left = left.checked_sub(data.len()).ok_or(Kept::NoRoom)?;
+        *left = left.checked_sub(data.len()).ok_or(Kept::TooLarge { alone: true })?;
         Ok(())
     }
 
@@ -376,7 +398,7 @@ mod bin {
         let done = seen.answer.lock().unwrap().map_or(done, HRESULT::ok);
         Err(match done.map_err(|error| (error.code(), error)) {
             Ok(()) | Err((E_ABORT | COPYENGINE_E_USER_CANCELLED, _)) => Kept::Stopped,
-            Err((COPYENGINE_E_RECYCLE_SIZE_TOO_BIG, _)) => Kept::NoRoom,
+            Err((COPYENGINE_E_RECYCLE_SIZE_TOO_BIG, _)) => Kept::TooLarge { alone: true },
             Err((COPYENGINE_E_RECYCLE_PATH_TOO_LONG, _)) => Kept::TooLong,
             Err((code, _)) if IN_USE.contains(&code) => Kept::InUse,
             Err((code, _)) if NO_BIN.contains(&code) => Kept::NoBin,
@@ -538,7 +560,7 @@ mod tests {
     };
     use windows::core::{HRESULT, HSTRING};
 
-    use super::bin::{Bin, Bins, Item, Seen, To, delete_for_good, drive_of, guard, outcome, plain, put};
+    use super::bin::{Bin, Bins, Item, Seen, To, delete_for_good, drive_of, guard, outcome, plain, put, staying};
     use super::{Kept, Older};
 
     const TO_BIN: i32 = TSF_DELETE_RECYCLE_IF_POSSIBLE.0;
@@ -549,17 +571,44 @@ mod tests {
         fs::create_dir(folder.path().join("inside")).unwrap();
         fs::write(folder.path().join("inside/one"), [0; 600]).unwrap();
         fs::write(folder.path().join("two"), [0; 400]).unwrap();
-        let room = |most, used, is_off| Bin { most, used, is_off }.room_for(folder.path());
-        assert!(matches!(room(1000, 0, false), Ok(1000)));
-        assert!(matches!(room(999, 0, false), Err(Kept::NoRoom)));
-        assert!(matches!(room(1000, 0, true), Err(Kept::NoBin)));
+        let bin = |most, stays, coming| Bin { most, stays, coming, is_off: false };
+        let room = |most, stays, coming| bin(most, stays, coming).room_for(folder.path());
+        assert!(matches!(room(1000, 0, 0), Ok(1000)));
+        assert!(matches!(room(999, 0, 0), Err(Kept::TooLarge { alone: true })));
+        assert!(matches!(Bin { is_off: true, ..bin(1000, 0, 0) }.room_for(folder.path()), Err(Kept::NoBin)));
         // Older things would have to go for it.
-        assert!(room(5000, 4000, false).is_ok());
-        assert!(matches!(room(5000, 4001, false), Err(Kept::NoRoom)));
-        assert!(matches!(room(10, 20, false), Err(Kept::NoRoom)));
+        assert!(room(5000, 4000, 0).is_ok());
+        assert!(matches!(room(5000, 4001, 0), Err(Kept::NoRoom)));
+        assert!(matches!(room(5000, 1000, 3001), Err(Kept::NoRoom)));
+        // Whatever is in there, all that is on its way is too much.
+        assert!(matches!(room(5000, 0, 4001), Err(Kept::TooLarge { alone: false })));
+        assert!(matches!(room(5000, 4001, 4001), Err(Kept::TooLarge { alone: false })));
         // What cannot be measured may be too large.
-        let gone = Bin { most: 1000, used: 0, is_off: false }.room_for(&folder.path().join("gone"));
+        let gone = bin(1000, 0, 0).room_for(&folder.path().join("gone"));
         assert!(matches!(gone, Err(Kept::Io(error)) if error.kind() == ErrorKind::NotFound));
+    }
+
+    #[test]
+    fn what_is_said_about_the_room_helps() {
+        let [older, alone, together] = [Kept::NoRoom, Kept::TooLarge { alone: true }, Kept::TooLarge { alone: false }]
+            .map(|kept| kept.to_string());
+        assert!([&older, &alone, &together].iter().all(|says| says.contains("Make the bin larger")));
+        // To empty it is no use where nothing in it is in the way, and all of that would be gone for good.
+        assert_eq!([&older, &alone, &together].map(|says| says.contains("empty")), [true, false, false]);
+        assert_eq!([&older, &alone, &together].map(|says| says.contains("fewer at once")), [false, false, true]);
+    }
+
+    #[test]
+    fn older_things_make_room_only_if_they_may_go() {
+        let (_folder, [path], _) = files([400]);
+        let nearly_full = |older| {
+            let stays = staying(older, || Some(900)).unwrap();
+            Bin { most: 1000, stays, coming: 0, is_off: false }.room_for(&path)
+        };
+        assert!(matches!(nearly_full(Older::Stay), Err(Kept::NoRoom)));
+        assert!(matches!(nearly_full(Older::MayGo), Ok(400)));
+        // If nobody knows how full it is, nothing goes there that must not push anything out.
+        assert_eq!([Older::Stay, Older::MayGo].map(|older| staying(older, || None)), [None, Some(0)]);
     }
 
     /// Files of these sizes, and a bin with room for 1000 bytes on their drive.
@@ -574,7 +623,7 @@ mod tests {
             path
         });
         let drive = drive_of(folder.path()).expect("a disk of this machine");
-        let bin = Bin { most: 1000, used: 0, is_off: false };
+        let bin = Bin { most: 1000, stays: 0, coming: 0, is_off: false };
         (folder, paths, Bins { older: Older::MayGo, known: [(drive, Some(bin))].into() })
     }
 
@@ -595,7 +644,7 @@ mod tests {
     fn what_goes_to_the_bin_takes_room_from_the_next() {
         let (_folder, paths, mut bins) = files([600, 600, 400]);
         let done = put(&paths, &mut bins, delete);
-        assert!(matches!(done[..], [Ok(()), Err(Kept::NoRoom), Ok(())]), "{done:?}");
+        assert!(matches!(done[..], [Ok(()), Err(Kept::TooLarge { alone: false }), Ok(())]), "{done:?}");
         assert_eq!(paths.map(|path| path.exists()), [false, true, false]);
     }
 
@@ -708,7 +757,7 @@ mod tests {
         assert!(matches!(result(COPYENGINE_E_USER_CANCELLED), Kept::Stopped));
         assert!(matches!(result(COPYENGINE_E_RECYCLE_BIN_NOT_FOUND), Kept::NoBin));
         assert!(matches!(result(COPYENGINE_E_RECYCLE_FORCE_NUKE), Kept::NoBin));
-        assert!(matches!(result(COPYENGINE_E_RECYCLE_SIZE_TOO_BIG), Kept::NoRoom));
+        assert!(matches!(result(COPYENGINE_E_RECYCLE_SIZE_TOO_BIG), Kept::TooLarge { alone: true }));
         assert!(matches!(result(COPYENGINE_E_RECYCLE_PATH_TOO_LONG), Kept::TooLong));
         assert!(matches!(result(COPYENGINE_E_SHARING_VIOLATION_SRC), Kept::InUse));
         assert!(matches!(result(HRESULT::from_win32(32)), Kept::InUse));
