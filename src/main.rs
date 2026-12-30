@@ -16,7 +16,6 @@ mod files;
 mod find;
 mod frame;
 mod git;
-mod held;
 mod keys;
 mod layout;
 mod prefs;
@@ -32,6 +31,7 @@ mod theme;
 mod walk;
 mod watch;
 mod window;
+mod work_area;
 
 use std::io::Cursor;
 use std::path::PathBuf;

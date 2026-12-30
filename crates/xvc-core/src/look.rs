@@ -28,9 +28,9 @@ pub fn pane(fill: Color) -> Style {
 
 /// The line around a pane. A border looks the same, but takes the graphics card through all that is inside of it as
 /// well, each time the window is drawn. So this is its sides and its corners, one by one.
-pub fn outline() -> impl IntoView {
-    let paint = |cx: &mut PaintCx, _| {
-        let (color, line) = (palette().ring, Stroke::new(1.0));
+pub fn outline(color: impl Fn() -> Color + 'static) -> impl IntoView {
+    let paint = move |cx: &mut PaintCx, _| {
+        let (color, line) = (color(), Stroke::new(1.0));
         let around = cx.layout_rect_local.inset(-0.5).to_rounded_rect(ROUND - 0.5);
         for part in around.path_segments(0.01) {
             match part {

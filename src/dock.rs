@@ -7,6 +7,7 @@ use std::time::Duration;
 use floem::ViewId;
 use floem::kurbo::{Point, Rect, Size};
 use floem::prelude::*;
+use floem::reactive::Trigger;
 
 use crate::layout::{GroupKey, Key, Layout, Places, Side, Target};
 use crate::theme::STRIP;
@@ -57,6 +58,8 @@ pub struct Dock {
     /// The row of tabs of each group.
     pub rows: RwSignal<HashMap<GroupKey, ViewId>>,
     pub held: RwSignal<Option<Held>>,
+    /// A tab was let go of and stays where it is.
+    pub let_go: Trigger,
 }
 
 impl Dock {
@@ -70,6 +73,7 @@ impl Dock {
             area,
             rows: scope.create_rw_signal(HashMap::new()),
             held: scope.create_rw_signal(None),
+            let_go: scope.create_trigger(),
         }
     }
 
@@ -216,11 +220,12 @@ impl Dock {
         }
     }
 
-    /// Let go of a tab and leave it where it is. Whether one was held.
+    /// Let go of a tab and leave it where it is. The keyboard goes back. Whether one was held.
     pub fn cancel(self) -> bool {
         let is_held = self.held.with_untracked(Option::is_some);
         if is_held {
             self.held.set(None);
+            self.let_go.notify();
         }
         is_held
     }
