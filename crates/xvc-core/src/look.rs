@@ -18,8 +18,11 @@ pub const PULL: f64 = 6.0;
 /// The corners of a pane.
 const ROUND: f64 = 12.0;
 
-/// The cross that closes a tab.
+/// The cross that closes a tab or the window.
 pub const CLOSE_ICON: &str = include_str!("../assets/icons/x.svg");
+pub const COPY_ICON: &str = include_str!("../assets/icons/copy.svg");
+pub const MINUS_ICON: &str = include_str!("../assets/icons/minus.svg");
+pub const SQUARE_ICON: &str = include_str!("../assets/icons/square.svg");
 
 /// With room for its [`outline`].
 pub fn pane(fill: Color) -> Style {

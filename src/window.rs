@@ -55,7 +55,7 @@ pub fn view(app: App) -> impl IntoView {
             question(app),
             landing(app),
         ))
-        .children(frame::edges(app));
+        .children(xvc_core::resize_edges(app.maximized));
     let id = whole.view_id();
     whole
         .window_title(move || match app.current_tab() {

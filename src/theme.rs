@@ -298,7 +298,7 @@ pub fn wrapped() -> Style {
 }
 
 pub mod icons {
-    pub use xvc_core::CLOSE_ICON as CLOSE;
+    pub use xvc_core::{CLOSE_ICON as CLOSE, MINUS_ICON as MINUS};
 
     macro_rules! icons {
         ($($name:ident $file:literal)*) => {
@@ -315,15 +315,12 @@ pub mod icons {
         FOLDER_OPEN "folder-open"
         BRANCH "git-branch"
         LINK "link"
-        MAXIMIZE "square"
-        MINIMIZE "minus"
         MOON "moon"
         MORE "ellipsis"
         PANEL "panel-bottom"
         PLUS "plus"
         REFRESH "refresh-cw"
         REOPEN "history"
-        RESTORE "copy"
         RIGHT "chevron-right"
         SEARCH "search"
         SIDEBAR "panel-left"

@@ -1052,7 +1052,7 @@ fn group_view(app: App, repo: &Rc<Repo>, group: Group, number: usize) -> impl In
     let word = if is_staged { "Unstage" } else { "Stage" };
     let name = format!("{word} {} in {}", count(number), repo.name());
     let act = (group != Group::Conflicts).then(|| {
-        let svg = if is_staged { icons::MINIMIZE } else { icons::PLUS };
+        let svg = if is_staged { icons::MINUS } else { icons::PLUS };
         sign(app, svg, name, || true, move || turn_all(app, &own, group))
     });
     Stack::horizontal()
@@ -1097,7 +1097,7 @@ fn file_view(
         turn(app, &acted, group, &source.meant(&status, &turned));
     };
     let (svg, word) = match group {
-        Group::Staged => (icons::MINIMIZE, "Unstage"),
+        Group::Staged => (icons::MINUS, "Unstage"),
         Group::Conflicts => (icons::CHECK, "Mark as resolved"),
         Group::Changes | Group::Untracked => (icons::PLUS, "Stage"),
     };

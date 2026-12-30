@@ -11,8 +11,7 @@ use floem::event::EventPropagation;
 use floem::kurbo::{Point, Size};
 use floem::prelude::*;
 use floem::style::FocusScope;
-use floem::views::{DragResizeWindowArea, DragWindowArea};
-use floem::window::ResizeDirection;
+use floem::views::DragWindowArea;
 
 use crate::app::{App, Tab};
 use crate::theme::{self, ACCENTS, Accent, icon, icon_button, icons, quiet_button, row_button, semibold, shortened};
@@ -47,19 +46,6 @@ pub fn title_bar(app: App) -> impl IntoView {
             ),
         ))
         .style(|s| s.gap(4.0).margin_right(8.0).flex_shrink(0.0));
-    let is_large = app.maximized;
-    let captions = Stack::horizontal()
-        .children((
-            caption(app, || icons::MINIMIZE, || "Minimize", |window| window.set_minimized(true)),
-            caption(
-                app,
-                move || if is_large.get() { icons::RESTORE } else { icons::MAXIMIZE },
-                move || if is_large.get() { "Restore" } else { "Maximize" },
-                |window| window.toggle_maximized(),
-            ),
-            caption(app, || icons::CLOSE, || CLOSE, |window| window.request_close()),
-        ))
-        .style(|s| s.height_full().flex_shrink(0.0));
     let mark = Svg::new(move || mark(app.colors().window)).style(|s| s.size(23.0, 21.0));
     let mark = DragWindowArea::new()
         .children(mark)
@@ -67,7 +53,7 @@ pub fn title_bar(app: App) -> impl IntoView {
     // Empty, so that a press on a control never starts to move the window.
     let handle = DragWindowArea::new().style(|s| s.height_full().flex_grow(1.0).flex_basis(0.0).min_width(24.0));
     Stack::horizontal()
-        .children((mark, workspace(app), handle, controls, captions))
+        .children((mark, workspace(app), handle, controls, xvc_core::caption_buttons(app.maximized)))
         .style(|s| s.width_full().height(theme::TITLE_BAR).flex_shrink(0.0).items_center())
 }
 
@@ -91,31 +77,6 @@ fn mark(ground: Color) -> String {
         <use href="#mark" x=".25" y=".25" opacity="0.25"/>
         </svg>"##
     )
-}
-
-const CLOSE: &str = "Close";
-
-/// One of the three buttons every window has. As usual the Tab key skips them.
-fn caption(
-    app: App,
-    svg: impl Fn() -> &'static str + 'static,
-    name: impl Fn() -> &'static str + Copy + 'static,
-    action: impl Fn(Window) + 'static,
-) -> impl IntoView {
-    let hovered = RwSignal::new(false);
-    let is_red = move || hovered.get() && name() == CLOSE;
-    Stack::new()
-        .children(icon(app, svg, 15.0, move |c| if is_red() { Color::WHITE } else { c.muted }))
-        .on_event_stop(listener::Click, move |_, _| action(Window::current()))
-        .on_event_cont(listener::PointerEnter, move |_, _| hovered.set(true))
-        .on_event_cont(listener::PointerLeave, move |_, _| hovered.set(false))
-        .accessible_role(Role::Button)
-        .semantics(move |node| node.set_label(name()))
-        .style(move |s| {
-            let c = app.colors();
-            let s = s.width(46.0).height_full().items_center().justify_center();
-            s.hover(|s| s.background(if is_red() { c.close } else { c.hover }))
-        })
 }
 
 /// The folders in the window, with a menu to go to one or to add another.
@@ -165,32 +126,6 @@ fn folders_menu(app: App, at: Point) -> Menu {
         menu.item(disk::name(&root.path), hint, move || app.go_to_root(root.path.clone()))
     });
     menu.rule().item("Add Folder…", "", move || app.choose_folder())
-}
-
-/// The system leaves the sizing of a window without its frame to the window.
-pub fn edges(app: App) -> Vec<DragResizeWindowArea> {
-    use ResizeDirection::*;
-    let edge = |direction: ResizeDirection| {
-        let (north, south) =
-            (matches!(direction, North | NorthWest | NorthEast), matches!(direction, South | SouthWest | SouthEast));
-        let (west, east) =
-            (matches!(direction, West | NorthWest | SouthWest), matches!(direction, East | NorthEast | SouthEast));
-        let is_corner = (north || south) && (west || east);
-        let thick = if is_corner { 8.0 } else { 4.0 };
-        DragResizeWindowArea::new(direction).style(move |s| {
-            // An edge reaches from side to side, unless it is held to one.
-            s.absolute()
-                .apply_if(!south, |s| s.inset_top(0.0))
-                .apply_if(!north, |s| s.inset_bottom(0.0))
-                .apply_if(!east, |s| s.inset_left(0.0))
-                .apply_if(!west, |s| s.inset_right(0.0))
-                .apply_if(north || south, |s| s.height(thick))
-                .apply_if(west || east, |s| s.width(thick))
-                .apply_if(app.maximized.get(), |s| s.hide())
-        })
-    };
-    // The later ones are in front, so the corners come last.
-    [North, South, West, East, NorthWest, NorthEast, SouthWest, SouthEast].map(edge).into()
 }
 
 /// How the file in use is doing, and how it is written to disk. Of a terminal it says

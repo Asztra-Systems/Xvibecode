@@ -5,6 +5,7 @@
 
 mod dock;
 mod fonts;
+mod frame;
 #[cfg(windows)]
 mod graphics;
 mod grip;
@@ -22,10 +23,12 @@ use floem::settle::PendingWork;
 
 pub use dock::{Dock, Move};
 pub use fonts::{CODE, INTERFACE, register_fonts};
+pub use frame::{CAPTIONS, caption_buttons, resize_edges};
 pub use grip::grip;
 pub use layout::{Group, GroupKey, Key, Layout, Places, Rules, Side, Target};
 pub use look::{
-    CLOSE_ICON, GAP, PULL, STRIP, focus_ring, icon, outline, pane, raised, scoped, semibold, shortened, tip,
+    CLOSE_ICON, COPY_ICON, GAP, MINUS_ICON, PULL, SQUARE_ICON, STRIP, focus_ring, icon, outline, pane, raised, scoped,
+    semibold, shortened, tip,
 };
 pub use palette::{DARK, LIGHT, Palette, palette, rgb, rgba, set_palette};
 pub use start::{Begun, Graphics, begin, covering, run};
