@@ -14,8 +14,14 @@ const STEP: f64 = 16.0;
 
 /// The gap between two panes, which are beside each other in a row. All of it can be
 /// dragged, and the Tab key goes to it for the arrow keys across it. `drag` is told where
-/// in the window its middle was brought, and `name` is what a screen reader says.
-pub fn grip(is_row: bool, name: impl Into<String>, drag: impl Fn(Point) + 'static) -> impl IntoView {
+/// in the window its middle was brought, and `name` is what a screen reader says. A press on it
+/// takes the keyboard from where it was, so `let_go` is the moment to give that back.
+pub fn grip(
+    is_row: bool,
+    name: impl Into<String>,
+    drag: impl Fn(Point) + 'static,
+    let_go: impl Fn() + 'static,
+) -> impl IntoView {
     // How far from its middle it is held, so that it does not jump to the pointer.
     let held = RwSignal::new(None::<Vec2>);
     let hovered = RwSignal::new(false);
@@ -28,6 +34,13 @@ pub fn grip(is_row: bool, name: impl Into<String>, drag: impl Fn(Point) + 'stati
     });
     let drag = Rc::new(drag);
     let by_key = drag.clone();
+    let end = Rc::new(move || {
+        if held.get_untracked().is_some() {
+            held.set(None);
+            let_go();
+        }
+    });
+    let lost = end.clone();
     let grip = Stack::new();
     let id = grip.view_id();
     grip.children(mark)
@@ -45,7 +58,9 @@ pub fn grip(is_row: bool, name: impl Into<String>, drag: impl Fn(Point) + 'stati
                 drag(id.visual_rect_no_clip().origin() + moved.current.logical_point().to_vec2() - held);
             }
         })
-        .on_event_stop(listener::PointerUp, move |_, _| held.set(None))
+        .on_event_stop(listener::PointerUp, move |_, _| end())
+        // The button can be down while something else takes the pointer.
+        .on_event_cont(listener::LostPointerCapture, move |_, _| lost())
         .on_event_cont(listener::PointerEnter, move |_, _| hovered.set(true))
         .on_event_cont(listener::PointerLeave, move |_, _| hovered.set(false))
         .on_event(listener::KeyDown, move |_, pressed| {
@@ -76,7 +91,7 @@ pub fn grip(is_row: bool, name: impl Into<String>, drag: impl Fn(Point) + 'stati
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use floem::ViewId;
@@ -85,6 +100,7 @@ mod tests {
     use floem::peniko::Brush;
     use floem::style::OutlineColor;
     use floem::ui_events::keyboard::Code;
+    use floem::ui_events::pointer::PointerId;
 
     use super::*;
 
@@ -95,19 +111,21 @@ mod tests {
         window: HeadlessHarness,
         grip: ViewId,
         brought: Rc<RefCell<Vec<Point>>>,
+        let_go: Rc<Cell<usize>>,
     }
 
     impl Test {
         fn new(is_row: bool) -> Self {
-            let brought = Rc::<RefCell<Vec<_>>>::default();
-            let to = brought.clone();
+            let (brought, let_go) = (Rc::<RefCell<Vec<_>>>::default(), Rc::<Cell<usize>>::default());
+            let (to, count) = (brought.clone(), let_go.clone());
             let make = move |_| {
-                let grip = grip(is_row, "Resize the list", move |at| to.borrow_mut().push(at));
+                let drag = move |at| to.borrow_mut().push(at);
+                let grip = grip(is_row, "Resize the list", drag, move || count.set(count.get() + 1));
                 Stack::new().children(grip).style(|s| s.size_full().items_center().justify_center())
             };
             let window = HeadlessHarness::open(make, (200.0, 200.0));
             let grip = window.root_id().children()[0].children()[0];
-            Self { window, grip, brought }
+            Self { window, grip, brought, let_go }
         }
 
         fn key(&mut self, key: NamedKey, modifiers: Modifiers) -> Vec<Point> {
@@ -157,5 +175,23 @@ mod tests {
         assert_eq!(test.brought.take().last().unwrap().x, 130.0);
         test.window.pointer_move(150.0, 40.0);
         assert_eq!(test.brought.take(), [], "it is let go");
+        assert_eq!(test.let_go.get(), 2, "once for each press");
+    }
+
+    #[test]
+    fn a_grip_is_let_go_of_when_something_else_takes_the_pointer() {
+        let mut test = Test::new(true);
+        test.window.pointer_down(100.0, 30.0);
+        test.window.pointer_move(120.0, 30.0);
+        assert_eq!((test.brought.take().len(), test.let_go.get()), (1, 0));
+        test.grip.release_pointer_capture(PointerId::PRIMARY);
+        test.window.settle().unwrap();
+        test.window.pointer_move(121.0, 30.0);
+        test.brought.take();
+        assert_eq!(test.let_go.get(), 1);
+        test.window.pointer_move(103.0, 30.0);
+        assert_eq!(test.brought.take(), [], "the button is still down");
+        test.window.pointer_up(103.0, 30.0);
+        assert_eq!(test.let_go.get(), 1, "only once");
     }
 }

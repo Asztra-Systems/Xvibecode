@@ -385,7 +385,7 @@ fn panel(app: App) -> impl IntoView {
     panel.on_event_stop(listener::PointerDown, |_, _| ()).style(move |s| {
         let window = app.window_size();
         let width = WIDTH.min(window.width - 4.0 * theme::GAP);
-        s.apply(theme::raised(app.colors()))
+        s.apply(theme::raised())
             .absolute()
             .inset_left((window.width - width) / 2.0)
             .inset_top(theme::TITLE_BAR + 6.0)

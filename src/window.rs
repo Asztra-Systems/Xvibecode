@@ -1,28 +1,23 @@
-//! The window: the explorer and the groups of tabs as panes, and what comes up
-//! between them.
-//!
-//! What a tab shows is one view for as long as it is open. It lies over the group it
-//! is in, and only its place changes when it is moved.
+//! The window: the explorer and the work area, what comes up over them, and what the
+//! tabs show.
 
-use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use floem::accesskit::Role;
-use floem::event::{DragConfig, EventCallbackConfig, EventPropagation, Phases};
+use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{Point, Rect};
 use floem::prelude::*;
 use floem::style::FocusScope;
 use floem::text::FontWeight;
-use floem::ui_events::pointer::PointerButton;
-use xvc_core::{PULL, grip, scoped};
+use floem::view::AnyView;
+use xvc_core::{Dock, Face, GroupKey, Mark, Side, TabHost, Target, drop_mark, grip, held_label, held_tab, work_area};
 
 use crate::app::{App, Ask, Choice, Closing, Id, Launch, Question, Shown, Tab as Open};
 use crate::disk::{self, Kind, Trouble};
 use crate::drag::{self, Aim, Held, To};
 use crate::editor::{self, OpenFile};
 use crate::frame::Menu;
-use crate::layout::{Key as Part, Side, Target};
 use crate::terminal::{State, Terminal};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, row_button, semibold, shortened};
 use crate::{arrange, diff, explorer, find, frame, keys, quick, screen, search, source};
@@ -35,7 +30,7 @@ const NARROW: f64 = 300.0;
 pub fn view(app: App) -> impl IntoView {
     let width = RwSignal::new(EXPLORER.0);
     let shows_folders = move || app.sidebar.get() && app.has_roots();
-    let parts = (theme::outline(), explorer::view(app), search::view(app), source::view(app));
+    let parts = (theme::outline(move || app.colors().ring), explorer::view(app), search::view(app), source::view(app));
     let sidebar = Stack::new().children(parts).style(move |s| {
         s.apply(theme::pane(app.colors().side_pane))
             .width(width.get())
@@ -45,13 +40,21 @@ pub fn view(app: App) -> impl IntoView {
             .apply_if(!shows_folders(), |s| s.hide())
     });
     let drag = move |at: Point| width.set((at.x - 1.5 * theme::GAP).clamp(EXPLORER.1, EXPLORER.2));
-    let grip = grip(true, "Resize the explorer", drag).style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
+    let grip = grip(true, "Resize the explorer", drag, move || app.return_keyboard())
+        .style(move |s| s.apply_if(!shows_folders(), |s| s.hide()));
     let panes = Stack::horizontal()
-        .children((sidebar, grip, work(app)))
+        .children((sidebar, grip, work_area(app)))
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(theme::GAP));
     let whole = Stack::vertical()
         .children((frame::title_bar(app), panes, arrange::jobs_view(app), notice_bar(app), frame::status(app)))
-        .children((dragged(app), quick::view(app), frame::menu(app), question(app), landing(app)))
+        .children((
+            held_tab(app).style(|s| s.z_index(4)),
+            dragged(app),
+            quick::view(app),
+            frame::menu(app),
+            question(app),
+            landing(app),
+        ))
         .children(frame::edges(app));
     let id = whole.view_id();
     whole
@@ -118,8 +121,7 @@ pub fn view(app: App) -> impl IntoView {
         })
         .on_event_cont(listener::WindowLostFocus, move |_, _| {
             // Files from another program come while that one is in use.
-            if app.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| !matches!(drag.held, Held::Visitors(_))))
-            {
+            if app.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| matches!(drag.held, Held::Files(_)))) {
                 app.cancel_drag();
             }
         })
@@ -142,9 +144,9 @@ fn keys_down(key: &KeyboardEvent, is_down: bool) -> Modifiers {
 /// The keys that work wherever the keyboard is. Whether this was one.
 fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
     let (control, shift) = (Modifiers::CONTROL, Modifiers::SHIFT);
-    if app.drag.with_untracked(Option::is_some) {
+    if app.held().is_some() || app.drag.with_untracked(Option::is_some) {
         // No other key means anything while something is held.
-        if pressed.key == Key::Named(NamedKey::Escape) {
+        if pressed.key == Key::Named(NamedKey::Escape) && !app.cancel() {
             app.cancel_drag();
         }
         app.drag_with(keys_down(pressed, true));
@@ -216,189 +218,42 @@ fn shortcut(app: App, pressed: &KeyboardEvent) -> bool {
     true
 }
 
-/// The groups, what their tabs show, and what divides them. All of it is in one layer
-/// each, so that nothing has to be made anew when a group or a split comes or goes.
-fn work(app: App) -> impl IntoView {
-    let parts =
-        Memo::new(move |_| app.layout.with(|layout| layout.groups().iter().map(|group| group.key).collect::<Vec<_>>()));
-    let dividers = Memo::new(move |_| {
-        app.places.with(|places| places.dividers.iter().map(|divider| divider.key).collect::<Vec<_>>())
-    });
-    let layer = || Stack::new().style(|s| s.absolute().inset(0.0).pointer_events_none());
-    let work = Stack::new().children((
-        layer().keyed_children(move || parts.get(), |key| *key, move |key| group(app, key)),
-        scoped(layer()).keyed_children(move || app.tabs.get(), Open::id, move |open| contents(app, open)),
-        layer().keyed_children(move || dividers.get(), |key| *key, move |key| divider(app, key)),
-    ));
-    app.work.set(Some(work.view_id()));
-    work.on_event_cont(listener::LayoutChanged, move |_, layout| {
-        let size = layout.new_box.size();
-        if app.area.get_untracked() != size {
-            app.area.set(size);
-        }
-    })
-    .style(|s| s.height_full().flex_grow(1.0).flex_basis(0.0).min_width(0.0))
-}
-
-fn at(place: Rect) -> floem::style::Style {
-    floem::style::Style::new()
-        .absolute()
-        .inset_left(place.x0)
-        .inset_top(place.y0)
-        .size(place.width(), place.height())
-        .pointer_events_auto()
-}
-
-fn group(app: App, key: Part) -> impl IntoView {
-    let place = Memo::new(move |_| app.places.with(|places| places.group(key)));
-    let is_empty =
-        Memo::new(move |_| app.layout.with(|layout| layout.group(key).is_none_or(|group| group.tabs.is_empty())));
-    // Only the last one there is can be empty.
-    let empty = move || is_empty.get().then(|| nothing_open(app)).into_iter().collect::<Vec<_>>();
-    let empty = scoped(Stack::new()).children(empty).style(move |s| {
-        s.width_full()
-            .flex_grow(1.0)
-            .min_height(0.0)
-            .items_center()
-            .justify_center()
-            .apply_if(!is_empty.get(), |s| s.hide())
-    });
-    Stack::vertical().children((theme::outline(), tabs(app, key), empty)).style(move |s| match place.get() {
-        Some(place) => s.apply(theme::pane(app.colors().pane)).apply(at(place)),
-        None => s.hide(),
-    })
-}
-
-/// What a tab shows, below the tabs of the group it is in.
-fn contents(app: App, open: Open) -> impl IntoView {
-    let id = open.id();
-    let place = Memo::new(move |_| {
-        let key = app
-            .layout
-            .with(|layout| layout.group_of(id).filter(|group| group.front == Some(id)).map(|group| group.key))?;
-        let place = app.places.with(|places| places.group(key))?;
-        // Inside of the line around the pane.
-        Some(Rect::new(place.x0 + 1.0, place.y0 + theme::STRIP + 1.0, place.x1 - 1.0, place.y1 - 1.0))
-    });
-    let shown = match open {
-        Open::File(file) => {
-            let (kept, view) = (
-                file.clone(),
-                editor::view(app, &file).style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0)),
-            );
-            Effect::new(move |before: Option<bool>| {
-                let is_shown = place.with(Option::is_some);
-                if is_shown && before == Some(false) {
-                    kept.restore_scroll();
-                }
-                is_shown
-            });
-            Stack::vertical()
-                .children((trouble_bar(app, &file), find::view(app, &file), view))
-                .style(|s| s.size_full())
-                .into_any()
-        }
-        Open::Terminal(terminal) => screen::view(app, &terminal).into_any(),
-        Open::Diff(diff) => {
-            let view = diff::view(app, &diff);
-            Effect::new(move |_| {
-                if place.with(Option::is_some) && diff.is_stale() {
-                    app.look_at_diff(&diff);
-                }
-            });
-            view.into_any()
-        }
-    };
-    Stack::new().children(shown).style(move |s| match place.get() {
-        Some(place) => s.apply(at(place)),
-        None => s.hide(),
-    })
-}
-
-fn divider(app: App, key: Part) -> impl IntoView {
-    let place = Memo::new(move |_| app.places.with(|places| places.divider(key)));
-    let is_row = place.with_untracked(|divider| divider.is_some_and(|divider| divider.is_row));
-    let drag = move |to: Point| {
-        let (Some(work), Some(divider)) = (app.work.get_untracked(), place.get_untracked()) else { return };
-        let to = to - work.visual_rect_no_clip().origin().to_vec2();
-        app.layout.update(|layout| layout.resize(&divider, to));
-    };
-    grip(is_row, "Resize the groups", drag).style(move |s| match place.get() {
-        Some(divider) => s.apply(at(divider.place)),
-        None => s.hide(),
-    })
-}
-
-/// What is held, and where it would go.
+/// Files that are held, and where they would go.
 fn dragged(app: App) -> impl IntoView {
     let held = Memo::new(move |_| app.drag.with(|drag| drag.as_ref().map(|drag| drag.held.clone())));
     let aim = Memo::new(move |_| app.drag.with(|drag| drag.as_ref().and_then(|drag| drag.aim.clone())));
-    let mark = Empty::new().style(move |s| {
-        let Some(Aim { to, place }) = aim.get() else { return s.hide() };
-        let (c, s) = (app.colors(), s.apply(at(place)));
-        if matches!(to, To::Work(Target::In(_, index)) if index != usize::MAX) {
-            return s.background(c.accent_line).border_radius(1.0);
-        }
-        let round = if matches!(to, To::Folder(..)) { 7.0 } else { 12.0 };
-        s.background(c.accent_line.with_alpha(0.16))
-            .border(2.0)
-            .border_color(c.accent_line.with_alpha(0.75))
-            .border_radius(round)
+    let mark = Empty::new().style(move |s| match aim.get() {
+        Some(Aim { to: To::Folder(..), place }) => s.apply(drop_mark(place)).border_radius(7.0),
+        Some(Aim { place, .. }) => s.apply(drop_mark(place)),
+        None => s.hide(),
     });
-    let name = move |held: Held| {
-        let (sign, name) = match &held {
-            Held::Tab(id) => {
-                let open = app.tab(*id)?;
-                let name = match &open {
-                    Open::File(file) => disk::name(&file.path.get_untracked()),
-                    Open::Terminal(terminal) => terminal.title.get_untracked(),
-                    Open::Diff(diff) => Effect::untrack(|| diff.file_name()),
-                };
-                (sign(app, &open), name)
-            }
-            Held::Files(paths) | Held::Visitors(paths) => {
-                let name = drag::name_of(paths);
-                let is_file = paths.len() == 1
-                    && app
-                        .tree
-                        .entry(&paths[0])
-                        .map_or(paths[0].extension().is_some(), |entry| entry.kind == Kind::File);
-                let of_file = name.clone();
-                let sign = match is_file {
-                    true => theme::file_icon(app, move || of_file.clone()).into_any(),
-                    false => icon(app, || icons::FOLDER, 16.0, |c| c.muted).into_any(),
-                };
-                (sign, name)
-            }
+    let label = move |held: Held| {
+        let (Held::Files(paths) | Held::Visitors(paths)) = &held;
+        let name = drag::name_of(paths);
+        let is_file = paths.len() == 1
+            && app.tree.entry(&paths[0]).map_or(paths[0].extension().is_some(), |entry| entry.kind == Kind::File);
+        let of_file = name.clone();
+        let sign = match is_file {
+            true => theme::file_icon(app, move || of_file.clone()).into_any(),
+            false => icon(app, || icons::FOLDER, 16.0, |c| c.muted).into_any(),
         };
-        let wide = if matches!(held, Held::Tab(_)) { 200.0 } else { 420.0 };
         // Windows draws a sign of its own right below the pointer.
         let below = if matches!(held, Held::Visitors(_)) { 40.0 } else { 14.0 };
-        let label = Label::new(name).style(|s| s.apply(semibold()).apply(shortened()).max_width(200.0));
+        let name = Label::new(name).style(|s| s.apply(semibold()).apply(shortened()).max_width(200.0));
         let says =
             Memo::new(move |_| app.drag.with(|drag| drag.as_ref().map(|drag| app.drag_says(drag)).unwrap_or_default()));
         let what = Label::new(move || says.get()).style(move |s| {
             s.apply(shortened()).color(app.colors().muted).apply_if(says.with(String::is_empty), |s| s.hide())
         });
-        Some(Stack::horizontal().children((sign, label, what)).style(move |s| {
+        Stack::horizontal().children((sign, name, what)).style(move |s| {
             let at = app.drag.with(|drag| drag.as_ref().map_or(Point::ZERO, |drag| drag.at));
-            // Beside the pointer, and all of it in the window.
-            let window = app.window_size();
-            s.apply(theme::raised(app.colors()))
-                .absolute()
-                .inset_left((at.x + 12.0).min(window.width - wide).max(0.0))
-                .inset_top((at.y + below).min(window.height - 32.0).max(0.0))
-                .max_width(wide)
-                .height(30.0)
-                .gap(8.0)
-                .padding_horiz(10.0)
-                .items_center()
-        }))
+            s.apply(held_label(at, below, 420.0, app.window_size()))
+        })
     };
-    let name = Stack::new()
-        .children(move || held.get().and_then(name).into_iter().collect::<Vec<_>>())
+    let label = Stack::new()
+        .children(move || held.get().map(label).into_iter().collect::<Vec<_>>())
         .style(|s| s.absolute().inset(0.0));
-    Stack::new().children((mark, name)).style(move |s| {
+    Stack::new().children((mark, label)).style(move |s| {
         s.absolute().inset(0.0).z_index(4).pointer_events_none().apply_if(held.get().is_none(), |s| s.hide())
     })
 }
@@ -418,46 +273,112 @@ fn landing(app: App) -> impl IntoView {
         .style(move |s| s.absolute().inset(0.0).z_index(20).apply_if(!is_over.get(), |s| s.hide()))
 }
 
-/// A row of tabs, and what can be done with the terminal in front.
-fn tabs(app: App, key: Part) -> impl IntoView {
-    let width = RwSignal::new(0.0);
-    let open = Memo::new(move |_| app.layout.with(|layout| layout.group(key).map(|group| group.tabs.clone())));
-    let open = move || open.get().unwrap_or_default().into_iter().filter_map(|id| app.tab(id)).collect::<Vec<_>>();
-    let row = scoped(Stack::horizontal())
-        .keyed_children(open, Open::id, move |open| tab(app, key, open, width))
-        .style(|s| s.height_full());
-    let id = row.view_id();
-    app.rows.update(|rows| {
-        rows.retain(|_, row| row.is_valid());
-        rows.insert(key, id);
-    });
-    let tabs = Scroll::new(row)
-        .on_event_cont(listener::LayoutChanged, move |_, layout| {
-            if width.get_untracked() != layout.new_box.width() {
-                width.set(layout.new_box.width());
+impl TabHost for App {
+    fn dock(self) -> Dock {
+        *self
+    }
+
+    fn face(self, tab: Id) -> Face {
+        let open = self.tab(tab).expect("a tab that is open");
+        let sign = sign(self, &open);
+        let (named, hinted, told, marked) = (open.clone(), open.clone(), open.clone(), open);
+        Face {
+            sign,
+            name: Memo::new(move |_| match &named {
+                Open::File(file) => disk::name(&file.path.get()),
+                Open::Terminal(terminal) => terminal.title.get(),
+                Open::Diff(diff) => diff.file_name(),
+            }),
+            hint: Memo::new(move |_| match &hinted {
+                Open::File(file) => hint(self, file),
+                Open::Terminal(terminal) => match terminal.state.get() {
+                    State::Ended(_) => format!("{}, ended", place(self, terminal)),
+                    State::Waiting => format!("{}, not running", place(self, terminal)),
+                    _ => place(self, terminal),
+                },
+                Open::Diff(diff) => diff::hint(self, diff),
+            }),
+            tip: Memo::new(move |_| match &told {
+                Open::File(file) => disk::shown(&file.path.get()),
+                Open::Terminal(terminal) => {
+                    format!("{}\n{}", terminal.title.get(), disk::shown(&terminal.folder.get()))
+                }
+                Open::Diff(diff) => format!("Changes in\n{}", diff::path(diff)),
+            }),
+            mark: Memo::new(move |_| match &marked {
+                Open::File(file) if file.unsaved.get() => Some(Mark { color: self.colors().subtle, says: "unsaved" }),
+                _ => None,
+            }),
+            can_close: Memo::new(|_| true),
+        }
+    }
+
+    fn body(self, tab: Id, is_shown: Memo<bool>) -> AnyView {
+        match self.tab(tab).expect("a tab that is open") {
+            Open::File(file) => {
+                let editor =
+                    editor::view(self, &file).style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0));
+                Stack::vertical()
+                    .children((trouble_bar(self, &file), find::view(self, &file), editor))
+                    .style(|s| s.size_full())
+                    .into_any()
             }
-        })
-        .scroll_style(|s| s.hide_bars(true).vertical_scroll_as_horizontal(true))
-        .style(|s| s.height_full().flex_grow(1.0).flex_basis(0.0).min_width(0.0));
-    let is_empty =
-        Memo::new(move |_| app.layout.with(|layout| layout.group(key).is_none_or(|group| group.tabs.is_empty())));
-    Stack::horizontal().children((tabs, controls(app, key))).style(move |s| {
-        s.width_full()
-            .height(theme::STRIP)
-            .flex_shrink(0.0)
-            .padding_horiz(6.0)
-            .border_bottom(1.0)
-            .border_color(app.colors().rule)
-            .apply_if(is_empty.get(), |s| s.hide())
-    })
+            Open::Terminal(terminal) => screen::view(self, &terminal).into_any(),
+            Open::Diff(diff) => {
+                let view = diff::view(self, &diff);
+                Effect::new(move |_| {
+                    if is_shown.get() && diff.is_stale() {
+                        self.look_at_diff(&diff);
+                    }
+                });
+                view.into_any()
+            }
+        }
+    }
+
+    fn bar(self, group: GroupKey) -> Option<AnyView> {
+        Some(controls(self, group).into_any())
+    }
+
+    fn nothing(self) -> AnyView {
+        nothing_open(self).into_any()
+    }
+
+    fn outline(self, _: GroupKey) -> Option<Color> {
+        None
+    }
+
+    fn choose(self, tab: Id) {
+        self.show(tab);
+    }
+
+    fn focus(self, tab: Id) {
+        self.show(tab);
+    }
+
+    fn return_keyboard(self) {
+        self.return_keyboard();
+    }
+
+    fn came_up(self, tab: Id) {
+        if let Some(Open::File(file)) = self.tab(tab) {
+            file.restore_scroll();
+        }
+    }
+
+    fn close(self, tab: Id) {
+        self.close(Closing::Tab(tab));
+    }
+
+    fn menu(self, at: Point, tab: Id) {
+        self.open_menu(self.tab_menu(Menu::new(at), tab));
+    }
 }
 
-fn front_of(app: App, key: Part) -> Memo<Option<Id>> {
-    Memo::new(move |_| app.layout.with(|layout| layout.group(key)?.front))
-}
-
-fn controls(app: App, key: Part) -> impl IntoView {
-    let (front, is_bottom) = (front_of(app, key), app.layout.with_untracked(|layout| layout.is_at_bottom(key)));
+/// What can be done with the terminal in front, after the tabs.
+fn controls(app: App, key: GroupKey) -> impl IntoView {
+    let front = Memo::new(move |_| app.layout.with(|layout| layout.group(key)?.front));
+    let is_bottom = app.layout.with_untracked(|layout| layout.is_at_bottom(key));
     let move_front = move || {
         if let Some(id) = front.get_untracked() {
             app.move_across(id);
@@ -553,156 +474,6 @@ fn sign(app: App, open: &Open) -> Box<dyn View> {
     }
 }
 
-fn tab(app: App, key: Part, open: Open, strip: RwSignal<f64>) -> impl IntoView {
-    let id = open.id();
-    let (named, hinted, marked, told) = (open.clone(), open.clone(), open.clone(), open.clone());
-    let name = Memo::new(move |_| match &named {
-        Open::File(file) => disk::name(&file.path.get()),
-        Open::Terminal(terminal) => terminal.title.get(),
-        Open::Diff(diff) => diff.file_name(),
-    });
-    let hint = Memo::new(move |_| match &hinted {
-        Open::File(file) => hint(app, file),
-        Open::Terminal(terminal) if matches!(terminal.state.get(), State::Ended(_)) => {
-            format!("{}, ended", place(app, terminal))
-        }
-        Open::Terminal(terminal) if terminal.state.get() == State::Waiting => {
-            format!("{}, not running", place(app, terminal))
-        }
-        Open::Terminal(terminal) => place(app, terminal),
-        Open::Diff(diff) => diff::hint(app, diff),
-    });
-    let is_unsaved = Memo::new(move |_| matches!(&marked, Open::File(file) if file.unsaved.get()));
-    let path = move || match &told {
-        Open::File(file) => disk::shown(&file.path.get()),
-        Open::Terminal(terminal) => format!("{}\n{}", terminal.title.get(), disk::shown(&terminal.folder.get())),
-        Open::Diff(diff) => format!("Changes in\n{}", diff::path(diff)),
-    };
-    let sign = sign(app, &open);
-    let front = front_of(app, key);
-    let is_active = move || front.get() == Some(id);
-    let (is_near, has_keys) = (RwSignal::new(false), RwSignal::new(false));
-    let label = Button::new()
-        .children((
-            sign,
-            Label::new(move || name.get()).style(|s| s.apply(semibold()).apply(shortened()).max_width(220.0)),
-            Label::new(move || hint.get()).style(move |s| {
-                let s = s.apply(shortened()).max_width(154.0).font_size(12.0).color(app.colors().subtle);
-                s.apply_if(hint.with(String::is_empty), |s| s.hide())
-            }),
-            // It keeps its place, so that the first edit moves nothing.
-            Empty::new().style(move |s| {
-                let color = if is_unsaved.get() { app.colors().subtle } else { Color::TRANSPARENT };
-                s.size(8.0, 8.0).border_radius(4.0).flex_shrink(0.0).background(color)
-            }),
-        ))
-        .accessible_role(Role::Tab)
-        .semantics(move |node| {
-            let state = if is_unsaved.get() { ", unsaved" } else { "" };
-            node.set_label(format!("{}{state}", name.get()));
-            node.set_selected(is_active());
-        })
-        .style(move |s| {
-            let c = app.colors();
-            s.height(28.0)
-                .gap(8.0)
-                .items_center()
-                .border_radius(5.0)
-                .color(if is_active() { c.text } else { c.muted })
-                .hover(|s| s.color(c.text))
-                .apply(theme::focus_ring())
-        });
-    let label = theme::tip(label, path);
-    let shows_close = move || is_active() || is_near.get() || has_keys.get();
-    let close = Button::new()
-        .children(icon(app, || icons::CLOSE, 13.0, move |c| if shows_close() { c.subtle } else { Color::TRANSPARENT }))
-        .on_click(move |_| _ = app.close(Closing::Tab(id)))
-        .on_event_cont(listener::FocusGained, move |_, _| has_keys.set(true))
-        .on_event_cont(listener::FocusLost, move |_, _| has_keys.set(false))
-        .semantics(move |node| node.set_label(format!("Close {}", name.get())))
-        .style(move |s| {
-            let c = app.colors();
-            s.size(20.0, 20.0)
-                .items_center()
-                .justify_center()
-                .border_radius(5.0)
-                .hover(|s| s.background(c.hover))
-                .apply(theme::focus_ring())
-        });
-    let close_view = close.view_id();
-    let tab = Stack::horizontal().children((label, close));
-    let view = tab.view_id();
-    let is_no_click = Rc::new(Cell::new(false));
-    let (pressed, pulled) = (is_no_click.clone(), is_no_click.clone());
-    let in_window = move |at: Point| view.visual_rect_no_clip().origin() + at.to_vec2();
-    let tab = tab
-        // Also what Enter does on the name. Floem sends one too after a tab was pulled, and
-        // for the middle button.
-        .on_event_stop(listener::Click, move |_, _| {
-            if !is_no_click.take() {
-                app.show(id);
-            }
-        })
-        .on_event_cont(listener::GainedPointerCapture, move |cx, token| {
-            cx.start_drag(*token, DragConfig::default().threshold(PULL).track_targets(false), false);
-        })
-        .on_event_cont(listener::DragStart, move |_, drag| {
-            pulled.set(true);
-            app.drag_to(Held::Tab(id), in_window(drag.current_state.logical_point()), Modifiers::empty());
-        })
-        .on_event_cont(listener::DragMove, move |_, drag| {
-            // It can have been cancelled since.
-            if app.drag.with_untracked(Option::is_some) {
-                app.drag_to(Held::Tab(id), in_window(drag.current_state.logical_point()), Modifiers::empty());
-            }
-        })
-        .on_event_cont(listener::DragEnd, move |_, _| app.drop_held())
-        .on_event_cont(listener::DragCancel, move |_, _| app.cancel_drag())
-        .on_event_cont(listener::PointerDown, move |cx, press| match press.button {
-            Some(PointerButton::Primary) => {
-                pressed.set(false);
-                let is_close = close_view.visual_rect().contains(in_window(press.state.logical_point()));
-                if let Some(pointer) = press.pointer.pointer_id.filter(|_| !is_close) {
-                    cx.request_pointer_capture(pointer);
-                }
-            }
-            Some(PointerButton::Auxiliary) => {
-                pressed.set(true);
-                app.close(Closing::Tab(id));
-            }
-            Some(PointerButton::Secondary) => {
-                let at = view.visual_rect_no_clip().origin() + press.state.logical_point().to_vec2();
-                app.open_menu(app.tab_menu(Menu::new(at), id));
-            }
-            _ => {}
-        })
-        .on_event_cont(listener::PointerEnter, move |_, _| is_near.set(true))
-        .on_event_cont(listener::PointerLeave, move |_, _| is_near.set(false));
-    Effect::new(move |_| {
-        // Also in view after the strip became narrower.
-        strip.track();
-        if is_active() {
-            Timer::next_frame(move || view.scroll_to(None));
-        }
-    });
-    tab.style(move |s| {
-        let c = app.colors();
-        let line = match is_active() {
-            true if app.current.get() == Some(id) => c.accent_line.with_alpha(0.75),
-            true => c.strong_border.with_alpha(0.6),
-            false => Color::TRANSPARENT,
-        };
-        s.height_full()
-            .flex_shrink(0.0)
-            .gap(2.0)
-            .padding_left(12.0)
-            .padding_right(4.0)
-            .items_center()
-            .border_bottom(2.0)
-            .border_color(line)
-    })
-}
-
 /// What to do next, in a group without a tab.
 fn nothing_open(app: App) -> impl IntoView {
     let hint = Label::new("Choose a file on the left.")
@@ -796,7 +567,7 @@ fn notice_bar(app: App) -> impl IntoView {
     let message = Label::new(move || app.notice.get().unwrap_or_default())
         .style(|s| s.apply(theme::wrapped()).flex_grow(1.0).flex_basis(0.0));
     Stack::horizontal().children((message, dismiss)).style(move |s| {
-        s.apply(theme::raised(app.colors()))
+        s.apply(theme::raised())
             .margin_horiz(theme::GAP)
             .margin_top(theme::GAP)
             .padding_vert(4.0)
@@ -862,9 +633,7 @@ fn question(app: App) -> impl IntoView {
                     .style(|s| s.width_full().gap(8.0).justify_end().flex_wrap(floem::taffy::FlexWrap::Wrap)),
             ))
             .accessible_role(Role::Dialog)
-            .style(move |s| {
-                s.apply(theme::raised(app.colors())).width(460.0).max_width(92.pct()).gap(14.0).padding(18.0)
-            });
+            .style(move |s| s.apply(theme::raised()).width(460.0).max_width(92.pct()).gap(14.0).padding(18.0));
         Stack::new()
             .children(panel)
             // A press beside the buttons takes the keyboard from them. Give it back after that.

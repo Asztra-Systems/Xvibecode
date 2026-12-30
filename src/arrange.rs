@@ -590,7 +590,7 @@ pub fn jobs_view(app: App) -> impl IntoView {
             .style(|s| s.width_full().gap(8.0).items_center())
     };
     Stack::vertical().keyed_children(slow, |job| job.id, line).style(move |s| {
-        s.apply(raised(app.colors()))
+        s.apply(raised())
             .margin_horiz(crate::theme::GAP)
             .margin_top(crate::theme::GAP)
             .padding_vert(4.0)

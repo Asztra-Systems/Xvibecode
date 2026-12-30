@@ -1,7 +1,7 @@
 use floem::context::PaintCx;
 use floem::kurbo::{ParamCurve, PathSeg, Shape, Stroke};
 use floem::prelude::*;
-use floem::style::Style;
+use floem::style::{BoxShadow, Style};
 use floem::taffy::Overflow;
 use floem::text::FontWeight;
 use floem::views::Canvas;
@@ -28,9 +28,9 @@ pub fn pane(fill: Color) -> Style {
 
 /// The line around a pane. A border looks the same, but takes the graphics card through all that is inside of it as
 /// well, each time the window is drawn. So this is its sides and its corners, one by one.
-pub fn outline() -> impl IntoView {
-    let paint = |cx: &mut PaintCx, _| {
-        let (color, line) = (palette().ring, Stroke::new(1.0));
+pub fn outline(color: impl Fn() -> Color + 'static) -> impl IntoView {
+    let paint = move |cx: &mut PaintCx, _| {
+        let (color, line) = (color(), Stroke::new(1.0));
         let around = cx.layout_rect_local.inset(-0.5).to_rounded_rect(ROUND - 0.5);
         for part in around.path_segments(0.01) {
             match part {
@@ -47,10 +47,12 @@ pub fn outline() -> impl IntoView {
     Canvas::new(paint).style(|s| s.absolute().inset(0.0).pointer_events_none())
 }
 
-/// Floats above the panes. The shadow below it is up to the program.
+/// Floats above the panes, over its shadow.
 pub fn raised() -> Style {
     let c = palette();
-    Style::new().background(c.raised).border(1.0).border_color(c.border).border_radius(10.0)
+    let shadow = BoxShadow::new().color(c.shadow).blur_radius(20.0).spread(-6.0).top_offset(6.0).bottom_offset(-6.0);
+    let s = Style::new().background(c.raised).border(1.0).border_color(c.border).border_radius(10.0);
+    s.apply_box_shadows(vec![shadow])
 }
 
 /// Shows where the keyboard is once it is used to get around.

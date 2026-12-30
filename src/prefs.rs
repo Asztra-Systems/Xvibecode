@@ -17,7 +17,7 @@ const RESTRICTED: &str = "restricted";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     pub roots: Vec<PathBuf>,
-    /// What [`Layout::write`](crate::layout::Layout::write) makes of it.
+    /// What [`Dock::write`](xvc_core::Dock::write) makes of it.
     pub layout: String,
 }
 

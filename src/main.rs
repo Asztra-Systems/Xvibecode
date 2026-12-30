@@ -16,7 +16,6 @@ mod find;
 mod frame;
 mod git;
 mod keys;
-mod layout;
 mod prefs;
 mod quick;
 mod repos;
