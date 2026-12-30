@@ -324,8 +324,8 @@ mod bin {
         }
     }
 
-    /// Take the size of everything in `path` from what is `left` of the whole bin. A link is not followed, as it goes by
-    /// itself. What cannot be measured may be too large.
+    /// Take the size of everything in `path` from what is `left` of the whole bin. A link is not followed, as it goes
+    /// by itself. What cannot be measured may be too large.
     fn take(path: &Path, left: &mut u64) -> std::result::Result<(), Kept> {
         if is_too_long(path) {
             return Err(Kept::TooLong);

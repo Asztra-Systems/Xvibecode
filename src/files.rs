@@ -368,6 +368,8 @@ fn copy(from: &Path, to: &Path, progress: &Progress, outcome: &mut Outcome) -> b
 pub struct Recycled {
     pub gone: Vec<PathBuf>,
     pub failed: Vec<Problem>,
+    /// Those of them that stay because of the bin, and not because of another program.
+    pub refused: Vec<PathBuf>,
 }
 
 /// Put these into the Recycle Bin. What that may not keep, or is in use, stays where it is:
@@ -387,6 +389,7 @@ pub fn recycle(paths: &[PathBuf]) -> Recycled {
     let done = recycle_all(&paths, Older::MayGo);
     for (path, done) in paths.into_iter().zip(done) {
         let stays = is_there(&path);
+        let is_refused = matches!(done, Err(Kept::NoBin | Kept::NoRoom | Kept::TooLarge { .. } | Kept::TooLong));
         let why = match done {
             Ok(()) => None,
             // Someone else was faster.
@@ -400,6 +403,8 @@ pub fn recycle(paths: &[PathBuf]) -> Recycled {
         }
         if !stays {
             recycled.gone.push(path);
+        } else if is_refused {
+            recycled.refused.push(path);
         }
     }
     recycled
@@ -707,6 +712,7 @@ mod tests {
         assert_eq!(recycled.gone, [at(&root, "one/a.txt"), at(&root, "one/gone")]);
         let [Problem { path, why }] = &recycled.failed[..] else { panic!("{recycled:?}") };
         assert!(*path == at(&root, "one/deep/b.txt") && why.contains("left alone") && why.contains("in use"), "{why}");
+        assert!(recycled.refused.is_empty(), "the bin would have taken it");
         drop(held);
         // What is in another one goes with it.
         let recycled = recycle(&[root.join("one").join("deep"), at(&root, "one/deep/b.txt")]);
@@ -714,6 +720,7 @@ mod tests {
         fs::write(fence::bin(&root.join("one")).unwrap().join("refuses"), "").unwrap();
         let recycled = recycle(&[root.join("one"), root.join("two")]);
         assert_eq!((recycled.gone.len(), recycled.failed.len()), (0, 2));
+        assert_eq!(recycled.refused, [root.join("one"), root.join("two")]);
         assert!(root.join("one").exists() && root.join("two").exists());
     }
 

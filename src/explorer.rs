@@ -425,6 +425,15 @@ impl Tree {
         self.chosen.set(paths.iter().cloned().collect());
     }
 
+    /// Let the keys get to the first of these that is still chosen, beside all else that is. Which one that is.
+    pub fn go_to_chosen(self, paths: &[PathBuf]) -> Option<PathBuf> {
+        let first = self.chosen.with_untracked(|chosen| paths.iter().find(|path| chosen.contains(*path)).cloned());
+        if first.is_some() {
+            self.selected.set(first.clone());
+        }
+        first
+    }
+
     /// Choose it as well, or not any more.
     fn toggle(self, path: &Path) {
         self.chosen.update(|chosen| {
