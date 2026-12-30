@@ -1022,6 +1022,12 @@ mod tests {
             layout.reset(|tab| tab == 102);
             assert_eq!(rows(&layout), [[101, 102, 103]]);
         }
+        // Without a bottom, the sides go down to the corners.
+        let mut layout = with_tabs(3);
+        layout.rules.has_bottom = false;
+        layout.put(103, Target::Beside(of(&layout, 101), Side::Right));
+        let corner = layout.target(101, Point::new(5.0, 895.0), SIZE, |_| Vec::new());
+        assert_eq!(corner, Some(Target::Around(Side::Left)));
     }
 
     #[test]

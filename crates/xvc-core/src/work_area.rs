@@ -429,3 +429,6 @@ pub fn held_label(at: Point, below: f64, wide: f64, window: Size) -> Style {
         .padding_horiz(10.0)
         .items_center()
 }
+
+#[cfg(test)]
+mod tests;
