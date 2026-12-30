@@ -12,9 +12,14 @@ publish = false
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]
-# Replaces a file and keeps its permissions, and moves one without ever replacing
-# another. The standard library can do neither.
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+# Replaces a file and keeps its permissions, moves one without ever replacing another, and
+# ends processes together with what they started. The standard library can do none of it.
+windows-sys = { version = "0.61", features = [
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -9,13 +9,14 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use xvc_base::{Family, Leftover};
 
 use crate::disk::{self, Contents};
 
@@ -67,14 +68,14 @@ pub fn find() -> Option<PathBuf> {
 #[derive(Default)]
 pub struct Stop {
     is_stopped: AtomicBool,
-    running: Mutex<Option<Tree>>,
+    running: Mutex<Option<Family>>,
 }
 
 impl Stop {
     pub fn stop(&self) {
         self.is_stopped.store(true, SeqCst);
-        if let Some(tree) = &*self.running.lock().unwrap() {
-            tree.end();
+        if let Some(family) = &*self.running.lock().unwrap() {
+            family.stop();
         }
     }
 
@@ -217,7 +218,10 @@ impl Place {
                 return Err(Problem::Stopped);
             }
             let child = command.spawn().map_err(|error| Problem::failed(format!("Git did not start. {error}")))?;
-            *running = Some(Tree::of(&child));
+            // The `git` on the path of Windows only starts another one, which would go on without
+            // it. If this program ends before them, they still finish what they do.
+            let family = Family::new(Leftover::Finish).ok();
+            *running = family.filter(|family| family.adopt(&child).is_ok());
             child
         };
         let (text, said) = (gather(child.stdout.take(), call.most), gather(child.stderr.take(), MOST_SAID * 4));
@@ -230,7 +234,7 @@ impl Place {
         let ended = loop {
             if text.is_full() && !is_cut {
                 is_cut = true;
-                stop.running.lock().unwrap().as_ref().inspect(|tree| tree.end());
+                stop.running.lock().unwrap().as_ref().inspect(|family| family.stop());
             }
             if text.done.recv_timeout(Duration::from_millis(10)) == Err(RecvTimeoutError::Disconnected) {
                 break child.wait();
@@ -469,49 +473,6 @@ fn without_console(command: &mut Command) {
 
 #[cfg(not(windows))]
 fn without_console(_: &mut Command) {}
-
-/// A process and all that it starts. The `git` on the path of Windows only starts another
-/// one, which would go on without it.
-#[cfg(windows)]
-struct Tree(Option<std::os::windows::io::OwnedHandle>);
-
-#[cfg(windows)]
-#[allow(unsafe_code)]
-impl Tree {
-    fn of(child: &Child) -> Self {
-        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
-        // SAFETY: Both arguments may be null. A handle that is not null is ours alone.
-        let job = unsafe {
-            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            (!job.is_null()).then(|| OwnedHandle::from_raw_handle(job))
-        };
-        // SAFETY: Both handles are open for as long as this takes.
-        Self(job.filter(|job| unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } != 0))
-    }
-
-    fn end(&self) {
-        use std::os::windows::io::AsRawHandle;
-        if let Some(job) = &self.0 {
-            // SAFETY: The handle is open. It is only about processes that were started here.
-            unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(job.as_raw_handle(), 1) };
-        }
-    }
-}
-
-#[cfg(not(windows))]
-struct Tree(u32);
-
-#[cfg(not(windows))]
-impl Tree {
-    fn of(child: &Child) -> Self {
-        Self(child.id())
-    }
-
-    fn end(&self) {
-        _ = Command::new("kill").arg(self.0.to_string()).status();
-    }
-}
 
 // Status
 
@@ -1589,6 +1550,26 @@ pub mod tests {
         assert_eq!(commit.join().unwrap(), Err(Problem::Stopped));
         assert!(since.elapsed() < Duration::from_secs(10));
         assert_eq!(place.status(&test.stop).unwrap().head, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn what_git_leaves_running_goes_on() {
+        let test = Test::new();
+        let place = test.repository("app");
+        put(&place, "a.txt", "one\n");
+        place.stage(&[named("a.txt")], &test.stop).unwrap();
+        fs::write(
+            place.git_folder.join("hooks/post-commit"),
+            "#!/bin/sh\n(touch started; sleep 1; touch ended) >/dev/null 2>&1 &\n",
+        )
+        .unwrap();
+        test.commit(&place, "x").unwrap();
+        let since = std::time::Instant::now();
+        while !place.folder.join("ended").exists() {
+            assert!(since.elapsed() < Duration::from_secs(20), "it was cut off");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
