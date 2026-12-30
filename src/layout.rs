@@ -850,6 +850,43 @@ mod tests {
     }
 
     #[test]
+    fn what_an_older_version_wrote_down_is_still_a_layout() {
+        let written = "\
+            row 0.3563\n\
+            tabs 1 0\n\
+            file C:\\work\\101.txt\n\
+            column 0.4744\n\
+            tabs 1 0 used\n\
+            file C:\\work\\102.txt\n\
+            tabs 1 0\n\
+            file C:\\work\\103.txt\n\
+            bottom 0.7803 shown\n\
+            tabs 2 0\n\
+            file C:\\work\\104.txt\n\
+            file C:\\work\\105.txt\n\
+            ";
+        let mut layout = with_tabs(6);
+        layout.put(102, Target::Beside(of(&layout, 101), Side::Right));
+        layout.put(103, Target::Beside(of(&layout, 102), Side::Below));
+        layout.put(104, Target::Around(Side::Below));
+        layout.put(105, layout.at_bottom());
+        for (at, to) in [(1, Point::new(500.0, 0.0)), (2, Point::new(0.0, 300.0)), (0, Point::new(0.0, 700.0))] {
+            let divider = layout.places(SIZE).dividers[at];
+            layout.resize(&divider, to);
+        }
+        layout.show(104);
+        layout.show(102);
+        // One of them has no name to be known by.
+        let name = |tab| (tab != 106).then(|| format!("file C:\\work\\{tab}.txt"));
+        assert_eq!(layout.write(name), written);
+        let known = |name: &str| name.strip_prefix("file C:\\work\\")?.strip_suffix(".txt")?.parse().ok();
+        let again = Layout::read(written, known).unwrap();
+        assert_eq!(rows(&again), [vec![101], vec![102], vec![103], vec![104, 105]]);
+        assert_eq!((again.in_use().front, again.in_front()), (Some(102), vec![101, 102, 103, 104]));
+        assert_eq!(again.write(name), written);
+    }
+
+    #[test]
     fn a_damaged_record_is_no_layout() {
         let deep = "row 0.5\n".repeat(100_000);
         for damaged in [
