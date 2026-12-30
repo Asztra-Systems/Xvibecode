@@ -6,6 +6,8 @@ use floem::event::{
     FileDragDropEvent, FileDragEnterEvent, FileDragEvent, FileDragLeaveEvent, FileDragMoveEvent, Phases, RouteKind,
 };
 
+use xvc_base::fence;
+
 use crate::app::Ask;
 use crate::clip;
 use crate::files::How;
@@ -328,15 +330,19 @@ fn a_file_with_changes_outlives_its_deletion() {
 }
 
 #[test]
-fn what_the_bin_has_no_room_for_stays_and_so_does_a_root() {
+fn what_the_bin_does_not_take_stays_and_so_does_a_root() {
     let mut test = Test::new();
-    fs::write(test.path("left/app/too large.bin"), "x").unwrap();
+    let kept = test.path("left/app/kept.txt");
+    fs::write(&kept, "x").unwrap();
+    let bin = fence::bin(&kept).unwrap();
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("refuses"), "").unwrap();
     test.app.look_again();
     test.settle();
-    test.choose("left/app", "too large.bin");
+    test.choose("left/app", "kept.txt");
     test.named(NamedKey::Delete);
     test.answer("Move to Recycle Bin");
-    assert!(test.path("left/app/too large.bin").exists());
+    assert!(kept.exists());
     assert!(test.notice().contains("left alone"), "{}", test.notice());
     test.app.tree.go_to(test.root("left/app").path.clone());
     test.app.tree.focus();

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use floem::window::Theme;
+use xvc_base::fence;
 
 use crate::theme::{ACCENTS, Accent};
 
@@ -33,8 +34,10 @@ pub struct Prefs {
 
 impl Prefs {
     pub fn of_this_user() -> Self {
-        let home = env::var_os("LOCALAPPDATA").or_else(|| env::var_os("HOME"));
-        Self { folder: home.map(|home| PathBuf::from(home).join("Xvibecode")) }
+        let home = || env::var_os("LOCALAPPDATA").or_else(|| env::var_os("HOME")).map(PathBuf::from);
+        // A build for tests does not know what this user decided.
+        let home = if fence::IS_ON { fence::root().ok() } else { home() };
+        Self { folder: home.map(|home| home.join("Xvibecode")) }
     }
 
     #[cfg(test)]
@@ -141,6 +144,7 @@ impl Prefs {
 
     fn replace(&self, name: &str, text: &str) -> io::Result<()> {
         let folder = self.folder()?;
+        fence::check(folder)?;
         fs::create_dir_all(folder)?;
         let draft = folder.join(format!("{name}.{}", std::process::id()));
         fs::write(&draft, text)?;

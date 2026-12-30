@@ -4,22 +4,32 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 license = "Apache-2.0"
-description = "What a desktop program for other people's files needs below its window: files are replaced without losing any."
+description = "What a desktop program for other people's files needs below its window: files are replaced and recycled without losing any."
 authors = ["Asztra Systems"]
 publish = false
+
+[features]
+# For tests and automated windows: a fence around a folder that may be thrown away, with a
+# stand-in for the Recycle Bin. What people use is never built with it.
+disposable = []
 
 # Nothing here draws or knows of a window. A program without one can use it as well.
 [dependencies]
 
 [target.'cfg(windows)'.dependencies]
-# Replaces a file and keeps its permissions, moves one without ever replacing another, and
-# ends processes together with what they started. The standard library can do none of it.
+# Replaces a file and keeps its permissions, moves one without ever replacing another,
+# knows the size of the Recycle Bin, and ends processes together with what they started.
+# The standard library can do none of it.
 windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
+    "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
+# For the Recycle Bin, whose interface is an object that windows-sys cannot make.
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"] }
+windows-core = "0.62"
 
 [dev-dependencies]
 tempfile = "3"

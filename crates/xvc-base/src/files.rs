@@ -5,6 +5,8 @@ use std::io::{self, BufWriter, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::fence;
+
 /// How many names a save tries for its draft.
 const DRAFTS: u32 = 100;
 const PIECE: usize = 64 * 1024;
@@ -72,12 +74,14 @@ pub fn replace_file<'a>(
     pieces: impl Iterator<Item = &'a [u8]>,
     expected: Expected,
 ) -> Result<(), WriteError> {
+    fence::check(path)?;
     replace_by(path, pieces, expected, &mut replace)
 }
 
 /// Write a file where there is none. One that comes there at the last moment stays, and the error is of the kind
 /// `AlreadyExists`.
 pub fn create_file<'a>(path: &Path, pieces: impl Iterator<Item = &'a [u8]>) -> io::Result<()> {
+    fence::check(path)?;
     let draft = Draft::write(path, pieces)?;
     let arrived = patiently(|| move_without_replacing(&draft.new, path));
     if arrived.is_err() {
@@ -254,6 +258,8 @@ fn remove(path: &Path) {
 #[allow(unsafe_code)]
 pub fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    fence::check(from)?;
+    fence::check(to)?;
     let (from, to) = (whole(from)?, whole(to)?);
     // SAFETY: Both paths end in a zero and outlive the call.
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
@@ -261,6 +267,8 @@ pub fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(windows))]
 pub fn move_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    fence::check(from)?;
+    fence::check(to)?;
     // Only the letters of its name change, on a system that does not tell them apart.
     let is_same = fs::canonicalize(to).is_ok_and(|to| fs::canonicalize(from).is_ok_and(|from| from == to));
     if !is_gone(to) && !is_same {

@@ -37,9 +37,6 @@ notify = "9"
 # Goes through the files of a folder and leaves out what its ignore files name.
 ignore = "0.4"
 memchr = "2"
-# Puts files into the Recycle Bin, and leaves them alone when it cannot. Versions before
-# 5.4.1 delete for good on a drive without one.
-trash = "5.4.2"
 
 # Read the picture for the taskbar, and put the one for the title bar into an SVG.
 # Floem has both already.
@@ -68,6 +65,8 @@ clipboard-win = { version = "5", features = ["std"] }
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+# Tests stay in the folder for temporary files, and away from the Recycle Bin.
+xvc-base = { path = "crates/xvc-base", features = ["disposable"] }
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]

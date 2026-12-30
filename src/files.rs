@@ -10,7 +10,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::Relaxed};
 
-use xvc_base::move_without_replacing;
+use xvc_base::{Kept, fence, move_without_replacing, recycle_all};
 
 use crate::disk::{self, Kind};
 
@@ -141,6 +141,7 @@ pub fn make(root: &Path, folder: &Path, name: &str, kind: Kind) -> Result<PathBu
     }
     check_folder(root, folder)?;
     let path = folder.join(name);
+    fence::check(&path).map_err(|error| says(&error))?;
     let made = match kind {
         Kind::Folder => fs::create_dir(&path),
         _ => File::options().write(true).create_new(true).open(&path).map(drop),
@@ -308,7 +309,8 @@ fn move_across(step: &Step, progress: &Progress, outcome: &mut Outcome) -> bool 
     }
     let recycled = recycle(std::slice::from_ref(&step.from));
     for Problem { path, why } in recycled.failed {
-        let why = format!("It was copied to the other drive, and the original stayed. {why}");
+        let stayed = if is_there(&path) { ", and the original stayed" } else { "" };
+        let why = format!("It was copied to the other drive{stayed}. {why}");
         outcome.failed.push(Problem { path, why });
     }
     !recycled.gone.is_empty()
@@ -320,7 +322,7 @@ fn copy(from: &Path, to: &Path, progress: &Progress, outcome: &mut Outcome) -> b
         outcome.failed.push(Problem::new(from, says(error)));
         false
     };
-    let kind = match fs::symlink_metadata(from) {
+    let kind = match fence::check(to).and_then(|()| fs::symlink_metadata(from)) {
         Ok(data) => data.file_type(),
         Err(error) => return fail(&error),
     };
@@ -368,11 +370,10 @@ pub struct Recycled {
     pub failed: Vec<Problem>,
 }
 
-/// Put these into the Recycle Bin. What does not fit in there, or is in use, stays where
-/// it is: nothing is ever deleted for good.
+/// Put these into the Recycle Bin. What that may not keep, or is in use, stays where it is:
+/// nothing is ever deleted for good.
 pub fn recycle(paths: &[PathBuf]) -> Recycled {
-    let paths = outermost(paths.to_vec());
-    let (mut recycled, mut paths): (Recycled, Vec<PathBuf>) = (Recycled::default(), paths);
+    let (mut recycled, mut paths) = (Recycled::default(), outermost(paths.to_vec()));
     // The folder it is in must not have been replaced by a link.
     paths.retain(|path| {
         let folder = path.parent().unwrap_or(path);
@@ -382,56 +383,25 @@ pub fn recycle(paths: &[PathBuf]) -> Recycled {
         }
         is_same
     });
-    let result = if paths.is_empty() { Ok(()) } else { to_bin(&paths) };
-    for path in paths {
-        if !is_there(&path) {
-            recycled.gone.push(path);
-            continue;
-        }
-        let why = match &result {
-            Err(why) => format!("Windows could not put it into the Recycle Bin, so it was left alone. {why}"),
-            Ok(()) => "It is still there.".into(),
+    let done = recycle_all(&paths);
+    for (path, done) in paths.into_iter().zip(done) {
+        let stays = is_there(&path);
+        let why = match done {
+            Ok(()) => None,
+            // Someone else was faster.
+            Err(Kept::Io(_)) if !stays => None,
+            Err(Kept::Io(error)) => Some(says(&error)),
+            Err(why) => Some(why.to_string()),
         };
-        recycled.failed.push(Problem { path, why: why.trim_end().into() });
+        if let Some(why) = why {
+            let why = if stays { format!("It was left alone. {why}") } else { why };
+            recycled.failed.push(Problem::new(&path, why));
+        }
+        if !stays {
+            recycled.gone.push(path);
+        }
     }
     recycled
-}
-
-#[cfg(not(test))]
-fn to_bin(paths: &[PathBuf]) -> Result<(), String> {
-    trash::delete_all(paths).map_err(|error| {
-        let text = match error {
-            trash::Error::Os { description, .. } | trash::Error::Unknown { description } => description,
-            error => error.to_string(),
-        };
-        // How Windows says that it is open elsewhere.
-        if text.contains("0x80270027") || text.contains("0x80070020") {
-            return says(&io::Error::from_raw_os_error(32));
-        }
-        text
-    })
-}
-
-/// Tests leave the real one alone. This one is a folder beside the others, and has no
-/// room for some.
-#[cfg(test)]
-fn to_bin(paths: &[PathBuf]) -> Result<(), String> {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let mut result = Ok(());
-    for path in paths {
-        if disk::name(path).contains("too large") {
-            result = Err("It is too large.".into());
-            continue;
-        }
-        let is_disposable = |folder: &&Path| disk::name(folder).starts_with(".tmp");
-        let bin = path.ancestors().find(is_disposable).expect("a folder of a test").join(".bin");
-        fs::create_dir_all(&bin).unwrap();
-        let to = bin.join(format!("{}-{}", COUNT.fetch_add(1, Relaxed), disk::name(path)));
-        if let Err(error) = fs::rename(path, to) {
-            result = Err(error.to_string());
-        }
-    }
-    result
 }
 
 #[cfg(windows)]
@@ -729,14 +699,50 @@ mod tests {
     }
 
     #[test]
-    fn what_does_not_fit_in_the_bin_stays() {
+    fn what_the_bin_does_not_take_stays_and_says_why() {
         let (_folder, root) = folder();
-        fs::write(root.join("one/too large.bin"), "x").unwrap();
-        let recycled = recycle(&[at(&root, "one/a.txt"), at(&root, "one/too large.bin"), at(&root, "one/gone")]);
-        assert_eq!(recycled.failed.len(), 1);
-        assert!(root.join("one/too large.bin").exists() && !root.join("one/a.txt").exists());
+        let held = lock(&at(&root, "one/deep/b.txt"));
+        let recycled = recycle(&[at(&root, "one/deep/b.txt"), at(&root, "one/a.txt"), at(&root, "one/gone")]);
+        assert_eq!(recycled.gone, [at(&root, "one/a.txt"), at(&root, "one/gone")]);
+        let [Problem { path, why }] = &recycled.failed[..] else { panic!("{recycled:?}") };
+        assert!(*path == at(&root, "one/deep/b.txt") && why.contains("left alone") && why.contains("in use"), "{why}");
+        drop(held);
+        // What is in another one goes with it.
         let recycled = recycle(&[root.join("one").join("deep"), at(&root, "one/deep/b.txt")]);
-        assert_eq!(recycled.gone, [root.join("one").join("deep")]);
+        assert_eq!((recycled.gone, recycled.failed), (vec![root.join("one").join("deep")], vec![]));
+        fs::write(fence::bin(&root.join("one")).unwrap().join("refuses"), "").unwrap();
+        let recycled = recycle(&[root.join("one"), root.join("two")]);
+        assert_eq!((recycled.gone.len(), recycled.failed.len()), (0, 2));
+        assert!(root.join("one").exists() && root.join("two").exists());
+    }
+
+    // The tests would use the Recycle Bin of whoever runs them.
+    const _: () = assert!(fence::IS_ON, "tests need xvc-base with its feature `disposable`");
+
+    #[test]
+    fn no_test_changes_what_belongs_to_the_user() {
+        // This comes first, and it only asks. So nothing is changed even if it fails.
+        for own in ["USERPROFILE", "LOCALAPPDATA"] {
+            let own = PathBuf::from(std::env::var_os(own).unwrap());
+            assert!(fence::check(&own.join("x.txt")).is_err(), "there is no fence");
+        }
+        let (_folder, root) = folder();
+        // Where no test may write, but thrown away as well.
+        let program = std::env::current_exe().unwrap();
+        let outside = tempfile::tempdir_in(program.parent().unwrap()).unwrap();
+        let outside = fs::canonicalize(outside.path()).unwrap();
+        fs::write(outside.join("theirs.txt"), "theirs").unwrap();
+        assert!(make(&outside, &outside, "new", Kind::Folder).is_err());
+        assert!(rename(&outside, &outside.join("theirs.txt"), "new.txt").is_err());
+        for how in [How::Copy, How::Move] {
+            let plan = plan(&[at(&root, "one/a.txt")], &outside, &outside, how).unwrap();
+            assert_eq!(carry_out(&plan, &Progress::default()).failed.len(), 1);
+        }
+        let recycled = recycle(&[outside.join("theirs.txt"), at(&root, "one/a.txt")]);
+        assert_eq!((recycled.gone.len(), recycled.failed.len()), (1, 1));
+        assert_eq!(disk::list(&outside).unwrap().len(), 1);
+        let bin = fence::bin(&at(&root, "one/a.txt")).unwrap();
+        assert!(bin.starts_with(&root) && bin.join("0").join("a.txt").exists());
     }
 
     #[test]

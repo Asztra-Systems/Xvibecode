@@ -39,6 +39,10 @@ use xvc_core::Graphics;
 
 /// Every argument is a folder to open.
 fn main() {
+    if let Err(why) = xvc_base::fence::start("XVIBECODE_TEST_ROOT", "xvibecode-recycled") {
+        eprintln!("{why}");
+        std::process::exit(2);
+    }
     let begun = xvc_core::begin(Graphics::PreferOpenGl);
     let folders: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let prefs = prefs::Prefs::of_this_user();

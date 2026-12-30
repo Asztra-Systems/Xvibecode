@@ -62,7 +62,7 @@ Checked on December 28, 2026 with three small repositories, and with 25,000 file
 - A workspace was reopened after a folder had been renamed and another one deleted. What was gone was named, and nothing was made again.
 - Files dropped on an edge of a group opened beside it. A folder opened under the pointer, and the explorer scrolled at its edge.
 
-The automated tests repeat most of this without a window. They also cover junctions, a file that is too large for the Recycle Bin, another drive, a copy that is stopped, results of an older search that arrive late, and thousands of changes at once.
+The automated tests repeat most of this without a window. They also cover junctions, what the Recycle Bin has no room for or does not take, another drive, a copy that is stopped, results of an older search that arrive late, and thousands of changes at once.
 
 ### Arranging the window
 
@@ -245,7 +245,9 @@ The first search over files that were made a moment before took about 25 s with 
 - Network drives may not tell of changes. **F5** and returning to the window work without that.
 - A name that is taken can be kept beside the other one or not at all. There is no way to replace a file.
 - Links and junctions are not copied, and a line says how many were left out. There is no undo for file operations. The Recycle Bin has what was deleted.
-- Moving to another drive copies first and then puts the original in the Recycle Bin. This computer has one drive, so only the automated tests have done that, with a stand-in for the other one.
+- The Recycle Bin takes nothing that is larger than the room left in it, as Windows would delete older things for good to make some. A full one has to be emptied first.
+- What puts files into the Recycle Bin was replaced after the checks in the real window. The automated tests use a stand-in, so the new way was not tried with the one of Windows yet.
+- Moving to another drive copies first and then puts the original in the Recycle Bin. From a network drive or a removable one, which have none, the original stays. This computer has one drive, so only the automated tests have done that, with a stand-in for the other one.
 - Files from another program open in the work area only if they are in an open folder.
 - Reloading a version with different line endings starts a new undo history.
 - A file with several hard links is separated from the others when it is saved. While it is being saved, its new text is in a second file with the permissions of the folder.
