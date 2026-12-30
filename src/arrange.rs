@@ -465,11 +465,10 @@ impl App {
             if is_gone && !file.unsaved.get_untracked() {
                 closed.push(file.id);
             }
-            if place.is_some() && !was_held {
-                file.hold(|| ());
-            }
-            if place.is_some() || was_held {
+            if was_held {
                 file.release(place);
+            } else if let Some(place) = place {
+                file.follow(place);
             }
         }
         for terminal in self.terminals() {

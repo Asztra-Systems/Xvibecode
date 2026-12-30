@@ -376,8 +376,7 @@ impl App {
                 if let (Some(file), Some(root)) = (file, self.root_of(&to))
                     && file.path.get_untracked() == from
                 {
-                    file.hold(|| ());
-                    file.release(Some((to, root.id)));
+                    file.follow((to, root.id));
                 }
             }
             self.tree.put(self, listings, None);

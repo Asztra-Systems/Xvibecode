@@ -178,10 +178,11 @@ impl OpenFile {
         });
     }
 
-    /// Whether the text is on disk. Undoing everything counts as well.
+    /// Whether the text is on disk. Undoing everything counts as well, but not while a save is about to put something
+    /// else there.
     fn compare(&self) {
         let is_gone = self.trouble.with_untracked(|trouble| *trouble == Some(Trouble::Missing));
-        let unsaved = is_gone || !disk::same_text(&self.text(), &self.disk.borrow().text);
+        let unsaved = is_gone || self.saving.get() || !disk::same_text(&self.text(), &self.disk.borrow().text);
         if unsaved != self.unsaved.get_untracked() {
             self.unsaved.set(unsaved);
         }
@@ -226,6 +227,10 @@ impl OpenFile {
             }
         }
         self.go_on();
+        if self.saving.get() {
+            // A release has begun the next one, which answers for this one as well.
+            return;
+        }
         if self.held.get() > 0 && self.save_again.get() {
             // The release takes care of it.
             return;
@@ -261,6 +266,10 @@ impl OpenFile {
     /// Go on with the file, at its new place if it has one. A save that was asked for
     /// meanwhile goes there.
     pub fn release(self: &Rc<Self>, place: Option<(PathBuf, Id)>) {
+        // It can have been closed meanwhile.
+        if self.path.try_get_untracked().is_none() {
+            return;
+        }
         if let Some((path, root)) = place {
             self.path.set(path);
             self.root.set(root);
@@ -276,6 +285,13 @@ impl OpenFile {
         } else {
             self.look_at_disk();
         }
+    }
+
+    /// Go along with the file, which was moved without being held. A save that runs already is
+    /// about the place it had, and has to end first.
+    pub fn follow(self: &Rc<Self>, place: (PathBuf, Id)) {
+        let file = self.clone();
+        self.hold(move || file.release(Some(place)));
     }
 
     /// The version that is on disk, as far as this knows.

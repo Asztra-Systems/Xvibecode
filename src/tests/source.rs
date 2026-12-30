@@ -522,6 +522,36 @@ fn a_window_stays_open_while_git_works() {
 }
 
 #[test]
+fn a_folder_stays_open_for_git_that_begins_behind_its_question() {
+    let mut test = Test::repositories();
+    test.expect_an_editor_to_go();
+    let hook = test.path("left/app/.git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\nsleep 2\n").unwrap();
+    test.save("left/app/new", "x");
+    test.look("left/app");
+    test.stage("left/app", "new");
+    let (repo, root) = (test.repo("left/app"), test.root("left/app"));
+    test.app.source.open(test.app, Some(repo.clone()));
+    test.settle();
+    test.write("m");
+    test.file("left/app", "src/main.rs");
+    test.write("L");
+    assert!(!test.app.close(Closing::Root(root.id)));
+    test.app.commit(&repo);
+    assert!(repo.is_busy());
+    // The file is on disk long before Git is done.
+    test.app.save_and_close();
+    test.done(&repo);
+    assert!(!test.is_asked());
+    assert!(test.notice().contains("still at work in app"), "{}", test.notice());
+    assert_eq!(test.roots(), ["left/app", "right/app"]);
+    assert_eq!(test.git("left/app", &["log", "-1", "--format=%s"]), "m\n");
+    assert!(test.disk("left/app/src/main.rs").starts_with("L//"));
+    assert!(test.app.close(Closing::Root(root.id)));
+}
+
+#[test]
 fn a_conflict_is_solved_only_after_a_question() {
     let mut test = Test::with_repositories();
     let there = "left/app";

@@ -1091,18 +1091,7 @@ impl App {
 
     /// Close it, or ask first if something would be lost. Whether it was closed.
     pub fn close(self, closing: Closing) -> bool {
-        if closing == Closing::Window && self.is_busy_with_files() {
-            let why =
-                "The window stays open until the files are where they should go. Stop that first to close it now.";
-            self.notice.set(Some(why.into()));
-            return false;
-        }
-        let of_git = match closing {
-            Closing::Window => Some(None),
-            Closing::Root(id) => Some(Some(id)),
-            _ => None,
-        };
-        if of_git.is_some_and(|root| self.is_git_at_work(root)) {
+        if self.is_at_work(closing) {
             return false;
         }
         let is_meant = |tab: &Tab| match closing {
@@ -1127,6 +1116,22 @@ impl App {
         false
     }
 
+    /// Whether something is still being done there, which is not to be cut off. The user is told.
+    fn is_at_work(self, closing: Closing) -> bool {
+        if closing == Closing::Window && self.is_busy_with_files() {
+            let why =
+                "The window stays open until the files are where they should go. Stop that first to close it now.";
+            self.notice.set(Some(why.into()));
+            return true;
+        }
+        let of_git = match closing {
+            Closing::Window => Some(None),
+            Closing::Root(id) => Some(Some(id)),
+            _ => None,
+        };
+        of_git.is_some_and(|root| self.is_git_at_work(root))
+    }
+
     /// Whether Git still does something there, which is not to be cut off. The user is told.
     fn is_git_at_work(self, root: Option<Id>) -> bool {
         let Some(repo) = self.busy_repo(root) else { return false };
@@ -1146,7 +1151,7 @@ impl App {
     pub fn close_anyway(self) {
         if let Some(Question::Close { closing, .. }) = self.question.get_untracked() {
             self.question.set(None);
-            self.finish_closing(closing);
+            self.close_after_question(closing);
         }
     }
 
@@ -1177,11 +1182,16 @@ impl App {
                 self.question.set(None);
                 match failed.get() {
                     Some(id) => self.show(id),
-                    None if is_all_saved() => self.finish_closing(closing),
+                    None if is_all_saved() => self.close_after_question(closing),
                     None => _ = self.close(closing),
                 }
             });
         }
+    }
+
+    /// Something can have begun behind the question. Then all of it stays.
+    fn close_after_question(self, closing: Closing) {
+        if self.is_at_work(closing) { self.return_keyboard() } else { self.finish_closing(closing) }
     }
 
     fn finish_closing(self, closing: Closing) {
