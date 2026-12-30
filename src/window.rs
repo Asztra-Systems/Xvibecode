@@ -384,7 +384,7 @@ fn dragged(app: App) -> impl IntoView {
             let at = app.drag.with(|drag| drag.as_ref().map_or(Point::ZERO, |drag| drag.at));
             // Beside the pointer, and all of it in the window.
             let window = app.window_size();
-            s.apply(theme::raised(app.colors()))
+            s.apply(theme::raised())
                 .absolute()
                 .inset_left((at.x + 12.0).min(window.width - wide).max(0.0))
                 .inset_top((at.y + below).min(window.height - 32.0).max(0.0))
@@ -796,7 +796,7 @@ fn notice_bar(app: App) -> impl IntoView {
     let message = Label::new(move || app.notice.get().unwrap_or_default())
         .style(|s| s.apply(theme::wrapped()).flex_grow(1.0).flex_basis(0.0));
     Stack::horizontal().children((message, dismiss)).style(move |s| {
-        s.apply(theme::raised(app.colors()))
+        s.apply(theme::raised())
             .margin_horiz(theme::GAP)
             .margin_top(theme::GAP)
             .padding_vert(4.0)
@@ -862,9 +862,7 @@ fn question(app: App) -> impl IntoView {
                     .style(|s| s.width_full().gap(8.0).justify_end().flex_wrap(floem::taffy::FlexWrap::Wrap)),
             ))
             .accessible_role(Role::Dialog)
-            .style(move |s| {
-                s.apply(theme::raised(app.colors())).width(460.0).max_width(92.pct()).gap(14.0).padding(18.0)
-            });
+            .style(move |s| s.apply(theme::raised()).width(460.0).max_width(92.pct()).gap(14.0).padding(18.0));
         Stack::new()
             .children(panel)
             // A press beside the buttons takes the keyboard from them. Give it back after that.

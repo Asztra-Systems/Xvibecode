@@ -367,7 +367,7 @@ fn menu_panel(app: App, menu: Menu) -> impl IntoView {
         .on_event_stop(listener::PointerDown, |_, _| ())
         .accessible_role(Role::Menu)
         .style(move |s| {
-            s.apply(theme::raised(app.colors()))
+            s.apply(theme::raised())
                 .absolute()
                 .inset_left(at.x)
                 .inset_top(at.y)

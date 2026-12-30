@@ -13,7 +13,9 @@ use floem::text::{FontWeight, OverflowWrap, WordBreak};
 use floem::views::PlaceholderTextClass;
 use floem::views::scroll::{ScrollClass, ScrollHandleClass, ScrollTrackClass};
 use floem::window::Theme;
-pub use xvc_core::{CODE, GAP, INTERFACE, STRIP, focus_ring, outline, pane, register_fonts, semibold, shortened, tip};
+pub use xvc_core::{
+    CODE, GAP, INTERFACE, STRIP, focus_ring, outline, pane, raised, register_fonts, semibold, shortened, tip,
+};
 use xvc_core::{DARK, LIGHT, Palette, rgb, rgba};
 
 use crate::app::App;
@@ -33,8 +35,6 @@ pub const TERMINAL_WIDE: &str = "Segoe UI Emoji, Cascadia Mono, Consolas, Segoe 
 #[derive(Clone, Copy)]
 pub struct Colors {
     pub palette: Palette,
-    /// Below what is raised.
-    pub shadow: Color,
     /// What a terminal calls black, red, green, yellow, blue, magenta, cyan and
     /// white, and then the bright ones.
     ansi: [Color; 16],
@@ -145,11 +145,11 @@ const ANSI_LIGHT: [Color; 16] = [
 ];
 
 const fn dark(palette: Palette) -> Colors {
-    Colors { palette, shadow: rgba(0x000000, 130), ansi: ANSI_DARK }
+    Colors { palette, ansi: ANSI_DARK }
 }
 
 const fn light(palette: Palette) -> Colors {
-    Colors { palette, shadow: rgba(0x10141c, 48), ansi: ANSI_LIGHT }
+    Colors { palette, ansi: ANSI_LIGHT }
 }
 
 /// The same with another accent: primary, the same under the pointer, what is on it,
@@ -263,12 +263,6 @@ pub fn window(c: &'static Colors) -> Style {
         .class(ScrollClass, |s| s.scrollbar_width(6.0))
         .class(ScrollTrackClass, |s| s.background(Color::TRANSPARENT))
         .class(ScrollHandleClass, |s| s.background(c.scrollbar).border_radius(3.0))
-}
-
-/// Floats above the panes, over its shadow.
-pub fn raised(c: &Colors) -> Style {
-    let shadow = BoxShadow::new().color(c.shadow).blur_radius(20.0).spread(-6.0).top_offset(6.0).bottom_offset(-6.0);
-    xvc_core::raised().apply_box_shadows(vec![shadow])
 }
 
 pub fn input(c: &Colors) -> Style {

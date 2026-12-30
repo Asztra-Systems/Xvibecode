@@ -1,7 +1,7 @@
 use floem::context::PaintCx;
 use floem::kurbo::{ParamCurve, PathSeg, Shape, Stroke};
 use floem::prelude::*;
-use floem::style::Style;
+use floem::style::{BoxShadow, Style};
 use floem::taffy::Overflow;
 use floem::text::FontWeight;
 use floem::views::Canvas;
@@ -47,10 +47,12 @@ pub fn outline() -> impl IntoView {
     Canvas::new(paint).style(|s| s.absolute().inset(0.0).pointer_events_none())
 }
 
-/// Floats above the panes. The shadow below it is up to the program.
+/// Floats above the panes, over its shadow.
 pub fn raised() -> Style {
     let c = palette();
-    Style::new().background(c.raised).border(1.0).border_color(c.border).border_radius(10.0)
+    let shadow = BoxShadow::new().color(c.shadow).blur_radius(20.0).spread(-6.0).top_offset(6.0).bottom_offset(-6.0);
+    let s = Style::new().background(c.raised).border(1.0).border_color(c.border).border_radius(10.0);
+    s.apply_box_shadows(vec![shadow])
 }
 
 /// Shows where the keyboard is once it is used to get around.

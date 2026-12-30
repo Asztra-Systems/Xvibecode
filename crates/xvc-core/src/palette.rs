@@ -25,6 +25,9 @@ pub struct Palette {
     pub rule: Color,
     /// Around what is raised.
     pub border: Color,
+    /// Below what is raised. Here programs differ, so one with another shadow sets its own, as
+    /// in `Palette { shadow, ..DARK }`.
+    pub shadow: Color,
     /// Around a button, and the grip between two panes.
     pub strong_border: Color,
 
@@ -76,6 +79,7 @@ pub static DARK: Palette = Palette {
     ring: rgba(0xffffff, 12),
     rule: rgb(0x242527),
     border: rgb(0x2d2e31),
+    shadow: rgba(0x000000, 130),
     strong_border: rgb(0x737780),
     hover: rgb(0x2b2c2f),
     selected: rgb(0x333438),
@@ -108,6 +112,7 @@ pub static LIGHT: Palette = Palette {
     ring: rgba(0x000000, 18),
     rule: rgb(0xe8e8ea),
     border: rgb(0xdadbde),
+    shadow: rgba(0x10141c, 48),
     strong_border: rgb(0x7e828a),
     hover: rgb(0xe7e8e9),
     selected: rgb(0xdcdddf),
