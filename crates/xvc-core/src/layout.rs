@@ -347,6 +347,18 @@ impl Layout {
         self.used_last(|group| !self.is_at_bottom(group.key)).expect("a group above the bottom")
     }
 
+    /// The room that all groups need, with the gaps between them.
+    pub fn least(&self) -> Size {
+        let main = self.main.least(self.rules.least);
+        match self.bottom.as_ref().filter(|_| self.is_bottom_shown) {
+            Some(bottom) => {
+                let below = bottom.least(self.rules.least);
+                Size::new(main.width.max(below.width), main.height + GAP + below.height)
+            }
+            None => main,
+        }
+    }
+
     pub(crate) fn places(&self, size: Size) -> Places {
         let (whole, mut places) = (size.to_rect(), Places::default());
         let mut main = whole;
@@ -757,6 +769,25 @@ mod tests {
             assert_eq!(rows(&layout), [[102, 101]]);
             assert_eq!(place(&layout, 101), SIZE.to_rect(), "it has all of the room again");
         }
+    }
+
+    #[test]
+    fn every_group_has_what_it_needs_in_the_least_room_for_all() {
+        let mut layout = with_tabs(4);
+        assert_eq!(layout.least(), LEAST);
+        layout.put(102, Target::Beside(of(&layout, 101), Side::Right));
+        layout.put(103, Target::Beside(of(&layout, 102), Side::Below));
+        let above = Size::new(2.0 * LEAST.width + GAP, 2.0 * LEAST.height + GAP);
+        assert_eq!(layout.least(), above);
+        layout.put(104, Target::Around(Side::Below));
+        assert_eq!(layout.least(), Size::new(above.width, above.height + GAP + LEAST.height));
+        let places = layout.places(layout.least());
+        assert_eq!(places.groups.len(), 4);
+        for (key, place) in places.groups {
+            assert!(place.width() >= LEAST.width && place.height() >= LEAST.height, "{key:?} {place:?}");
+        }
+        layout.show_bottom(false);
+        assert_eq!(layout.least(), above, "what is hidden needs nothing");
     }
 
     #[test]
