@@ -25,6 +25,8 @@ try {
     # Features can differ only in case, which PowerShell does not take. Nothing here needs them.
     $meta = $meta -join '' -replace '"features":\{[^}]*\}', '"features":{}' | ConvertFrom-Json
     $version = ($meta.packages | Where-Object name -EQ 'xvibecode').version
+    # Cargo has the shared crate, with the license of its font, in a folder of its own.
+    $core = Split-Path ($meta.packages | Where-Object name -EQ 'xvc-core').manifest_path
     # A program with the fence for tests would start for nobody.
     $base = Invoke-Cargo tree --locked --target $target --edges normal --prefix none --format '{p} {f}' |
         Where-Object { $_ -like 'xvc-base v*' }
@@ -84,7 +86,7 @@ try {
     $program = Join-Path $root "target\$target\release\xvibecode.exe"
     $setup = Join-Path $made "Xvibecode-$version-windows-x64-setup.exe"
     & $compiler /V2 /WX "/DVERSION=$version" "/DNUMBERS=$(($version -split '[-+]')[0]).0" "/DPROGRAM=$program" `
-        "/DCRATES=$crateNotices" "/DLIBRARY=$library" "/DSIDE=$side" "/DOUT=$setup" (Join-Path $PSScriptRoot 'setup.nsi')
+        "/DCRATES=$crateNotices" "/DLIBRARY=$library" "/DCORE=$core" "/DSIDE=$side" "/DOUT=$setup" (Join-Path $PSScriptRoot 'setup.nsi')
     if ($LASTEXITCODE) { throw "makensis failed ($LASTEXITCODE)." }
     Get-Item -LiteralPath $program, $setup | ForEach-Object {
         [pscustomobject]@{ Path = $_.FullName; Bytes = $_.Length; SHA256 = (Get-FileHash -LiteralPath $_.FullName).Hash }
