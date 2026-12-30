@@ -6,7 +6,7 @@ use floem::ViewId;
 use floem::accessibility::tree_update;
 use floem::event::{Event, WindowEvent};
 use floem::headless::HeadlessHarness;
-use floem::kurbo::Vec2;
+use floem::kurbo::{Shape, Vec2};
 use floem::paint::PaintEntry;
 use floem::peniko::Brush;
 use floem::ui_events::keyboard::{self, Code};
@@ -606,6 +606,41 @@ fn what_a_program_reads_when_it_is_asked_or_told_something_is_not_followed() {
     test.settle();
     assert!(test.says(Role::Label).contains(&"Nothing is open".into()));
     is_left_alone(&mut test);
+}
+
+#[test]
+fn a_tab_that_is_held_is_seen_at_the_pointer_and_where_it_would_go() {
+    let mut test = Test::new(RULES, &[1, 2], Labels::new);
+    let at = test.side(2, Some(Side::Left));
+    // The words that are drawn right below the pointer, and what is marked.
+    let drawn = |test: &mut Test<Labels>| {
+        let (near, mark) = (Rect::from_origin_size(at, (120.0, 50.0)), palette().accent_line.with_alpha(0.16));
+        let (nodes, all) = (tree_update(test.window.root_id()).nodes, test.window.paint_record());
+        let (mut words, mut marks) = (Vec::new(), Vec::new());
+        for entry in all.entries() {
+            match entry {
+                PaintEntry::Glyphs { view: Some(view), glyphs, .. }
+                    if glyphs.iter().all(|glyph| near.contains(glyph.baseline)) =>
+                {
+                    let node = nodes.iter().find(|(id, _)| *id == view.accesskit_id());
+                    words.extend(node.and_then(|(_, node)| node.value()).map(String::from));
+                }
+                PaintEntry::Fill { path, brush: Brush::Solid(color), .. } if *color == mark => {
+                    marks.push(path.bounding_box().round());
+                }
+                _ => {}
+            }
+        }
+        (words, marks)
+    };
+    assert_eq!(drawn(&mut test), (vec![], vec![]));
+    test.pull(1, at);
+    let (target, place) = test.dock().aim(Some(1), at).unwrap();
+    assert_eq!(target, Target::Beside(test.group(2), Side::Left));
+    assert_eq!(drawn(&mut test), (vec!["Label 1".into()], vec![place.round()]));
+    test.dock().cancel();
+    test.settle();
+    assert_eq!(drawn(&mut test), (vec![], vec![]));
 }
 
 #[test]
