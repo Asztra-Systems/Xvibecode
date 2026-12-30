@@ -434,7 +434,7 @@ impl App {
 
     pub fn decide_trust(self, root: &Root, trusted: bool) {
         if !trusted && self.is_git_at_work(Some(root.id)) {
-            return;
+            return self.return_keyboard();
         }
         self.asking.set(None);
         let kept = self.prefs.with_untracked(|prefs| prefs.set_trust(&root.path, trusted));

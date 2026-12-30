@@ -489,7 +489,10 @@ fn repository(app: App, repo: &Rc<Repo>) -> impl IntoView + use<> {
     app.need_remotes(repo);
     let (status, problem) = (repo.status, repo.problem);
     let (again, entry) = (repo.clone(), Effect::untrack(|| app.source.entry(app)));
-    let retry = button("Try Again", Weight::Plain, move || app.refresh(&again));
+    let retry = button("Try Again", Weight::Plain, move || {
+        app.return_keyboard();
+        app.refresh(&again);
+    });
     let terminal = entry.map(|entry| button("Open Terminal", Weight::Quiet, open_terminal(app, &entry)));
     let buttons = Stack::horizontal().children(retry).children(terminal.into_iter().collect::<Vec<_>>());
     let broken = Stack::vertical()

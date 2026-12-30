@@ -1,5 +1,7 @@
 //! Git in the whole window, over repositories that are thrown away.
 
+use floem::accessibility::tree_update;
+
 use super::*;
 use crate::app::Tab;
 use crate::diff::{Between, Diff};
@@ -96,6 +98,16 @@ impl Test {
 
     fn save(&self, path: &str, text: &str) {
         fs::write(self.path(path), text).unwrap();
+    }
+
+    /// Click on the button with these words.
+    #[track_caller]
+    fn press(&mut self, words: &str) {
+        let nodes = tree_update(self.window.root_id()).nodes;
+        let (label, _) = nodes.iter().find(|(_, node)| node.value() == Some(words)).expect(words);
+        let at = ViewId::from_accesskit_id(*label).unwrap().visual_rect().center();
+        self.window.click(at.x, at.y);
+        self.settle();
     }
 }
 
@@ -325,6 +337,23 @@ fn the_window_follows_what_git_and_other_programs_do() {
 }
 
 #[test]
+fn trying_again_leaves_the_keyboard_in_the_file() {
+    let mut test = Test::repositories();
+    let (repo, index) = (test.repo("left/app"), test.path("left/app/.git/index"));
+    test.app.source.open(test.app, Some(repo.clone()));
+    let file = test.file("left/app", "src/main.rs");
+    let whole = fs::read(&index).unwrap();
+    fs::write(&index, "broken").unwrap();
+    test.app.refresh(&repo);
+    test.wait_until(|_| repo.problem.with_untracked(Option::is_some));
+    fs::write(&index, whole).unwrap();
+    test.press("Try Again");
+    test.wait_until(|_| repo.problem.with_untracked(Option::is_none));
+    test.write("x");
+    assert!(unsaved(&file));
+}
+
+#[test]
 fn repositories_come_and_go_with_their_folders() {
     let mut test = Test::with_folders();
     // One folder with two repositories, and one with none.
@@ -506,16 +535,21 @@ fn a_window_stays_open_while_git_works() {
     assert!(repo.is_busy());
     assert!(!test.app.close(Closing::Root(root.id)));
     assert!(!test.app.close(Closing::Window));
-    test.app.decide_trust(&root, false);
-    assert_eq!(root.trust.get_untracked(), Some(true));
-    assert!(test.notice().contains("still at work in app"), "{}", test.notice());
     // The other one can be closed.
     let other = test.root("right/app");
     test.app.close(Closing::Root(other.id));
     assert_eq!(test.roots(), ["left/app"]);
+    // A press on a button takes the keyboard from the message.
+    test.window.pointer_down(70.0, 23.0);
+    test.window.pointer_up(70.0, 300.0);
+    test.app.decide_trust(&root, false);
+    assert_eq!(root.trust.get_untracked(), Some(true));
+    assert!(test.notice().contains("still at work in app"), "{}", test.notice());
     assert!(repo.is_busy());
     test.done(&repo);
     assert_eq!(test.git("left/app", &["log", "-1", "--format=%s"]), "m\n");
+    test.write("n");
+    assert_eq!(repo.message_text(), "n", "it has the keyboard again");
     test.app.close(Closing::Root(root.id));
     test.settle();
     assert!(test.roots().is_empty());
