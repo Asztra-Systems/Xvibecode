@@ -215,31 +215,135 @@ fn every_byte_comes_back_and_none_can_be_read_by_others() {
     }
 }
 
-/// Four versions of one text, and at every step the program ends in each way. What was told to be written is there, or
+/// So that a text of a few lines has changes as well.
+const EARLY: Limits = Limits { small: 100, changes: 4, bytes: 1000 };
+
+/// Versions of a text of which some are written as changes, and some as a whole again.
+fn version(edit: usize) -> String {
+    let body = |word: &str| format!("{word} {word}\r\n✓").repeat(100);
+    match edit {
+        0..6 => format!("{edit}{}", body("one")),
+        6..9 => format!("{}{edit}", body("another")),
+        // Shorter than what is always written as a whole.
+        9 => "9 short".into(),
+        _ => format!("{edit}{}", body("last")),
+    }
+}
+
+/// Which files there are, without the lock.
+fn kinds(desk: &Desk) -> Vec<String> {
+    let mut names: Vec<_> =
+        desk.files().iter().map(|file| crate::disk::name(file)).filter(|name| name != LOCK).collect();
+    names.sort();
+    names
+}
+
+/// What the next start would find now.
+fn newest(store: &Store, id: Id) -> (String, bool) {
+    let mut read = Read::default();
+    (0..2).for_each(|slot| read.look_at(store.place.as_ref().unwrap(), id, slot, &Windows));
+    assert!(read.damaged.is_empty() && read.why.is_none());
+    let (_, about, text) = read.best.unwrap();
+    (String::from(&text.text), read.lost > about.sequence)
+}
+
+#[test]
+fn a_longer_text_is_written_as_what_was_changed_and_each_place_stands_by_itself() {
+    let desk = Desk::new();
+    let mut store = desk.store(&Arc::default());
+    let line = "a line of an ordinary text ✓\r\n".repeat(20_000);
+    let mut text = Rope::from(&line);
+    let mut write = |text: &Rope| {
+        let now = Draft { text: Contents { text: text.clone(), bom: true }, ..draft("a.txt", "") };
+        store.write(1, &now, ALWAYS).unwrap();
+        assert_eq!(newest(&store, 1), (String::from(text), false));
+        kinds(&desk)
+    };
+    let type_in = |text: &mut Rope, words: &str| {
+        for at in [text.len(), 300_000, 0] {
+            let at = (at..).find(|at| text.is_codepoint_boundary(*at)).unwrap();
+            text.edit(at..at, words);
+        }
+    };
+    type_in(&mut text, "a");
+    assert_eq!(write(&text), ["1a.whole"]);
+    type_in(&mut text, "b");
+    assert_eq!(write(&text), ["1a.whole", "1b.whole"]);
+    let whole = fs::read(&desk.records()[0]).unwrap();
+    for word in ["c", "d", "e", "f"] {
+        type_in(&mut text, word);
+        write(&text);
+    }
+    assert_eq!(kinds(&desk), ["1a.patch", "1a.whole", "1b.patch", "1b.whole"]);
+    assert!(fs::read(&desk.records()[0]).unwrap() == whole);
+    let size = |name: &str| fs::metadata(desk.records()[0].with_file_name(name)).unwrap().len();
+    assert!(size("1a.patch") < 1000 && size("1b.patch") < 1000);
+    // Without one of the places, the other one has all of the version before.
+    let expected = String::from(&text);
+    for slot in SLOTS {
+        let copy = Desk::new();
+        let window = desk.records()[0].parent().unwrap().to_owned();
+        let to = copy.new_ones().join(window.file_name().unwrap());
+        fs::create_dir_all(&to).unwrap();
+        for kind in [WHOLE, PATCH] {
+            let name = format!("1{slot}.{kind}");
+            fs::copy(window.join(&name), to.join(&name)).unwrap();
+        }
+        let text = copy.texts().remove(0);
+        assert!(text == expected || text.len() == expected.len() - 3, "{slot}");
+    }
+    // Much of it is replaced: both places get the whole text, one after the other.
+    let half = (text.len() / 2..).find(|at| text.is_codepoint_boundary(*at)).unwrap();
+    text.edit(0..half, "z".repeat(400_000).as_str());
+    assert_eq!(write(&text), ["1a.whole", "1b.patch", "1b.whole"]);
+    type_in(&mut text, "g");
+    assert_eq!(write(&text), ["1a.whole", "1b.whole"]);
+    type_in(&mut text, "h");
+    assert_eq!(write(&text), ["1a.patch", "1a.whole", "1b.whole"]);
+    // Somebody takes one of the files away, or cuts it off. The window has all of it, so that place is written anew.
+    type_in(&mut text, "i");
+    fs::write(&desk.records()[1], "x").unwrap();
+    assert_eq!(write(&text), ["1a.patch", "1a.whole", "1b.whole"]);
+    assert!(!desk.says("ordinary"));
+}
+
+/// A text that is longer than what can be opened, as it grew here.
+#[test]
+fn a_text_that_has_grown_too_long_to_open_is_kept_all_the_same() {
+    let desk = Desk::new();
+    let mut store = desk.store(&Arc::default());
+    let mut text = Rope::from("0123456789abcde\n".repeat((17 << 20) / 16));
+    for edit in 0..3 {
+        text.edit(0..0, "x");
+        let now = Draft { text: Contents { text: text.clone(), bom: false }, ..draft("a.txt", "") };
+        assert!(store.write(1, &now, ALWAYS).unwrap(), "{edit}");
+    }
+    drop(store);
+    assert_eq!(kinds(&desk), ["1a.patch", "1a.whole", "1b.whole"]);
+    assert!(desk.found().left[0].text == Contents { text, bom: false });
+}
+
+/// Several versions of one text, and at every step the program ends in each way. What was told to be written is there, or
 /// something newer.
 #[test]
 fn whenever_it_ends_the_last_text_that_was_written_is_there() {
     let whole = Arc::<Faulty>::default();
     let write = |desk: &Desk, system: &Arc<Faulty>| {
         let mut store = desk.store(system);
-        let mut last = 0;
-        for edit in 1..=4 {
-            if store.write(1, &draft("a.txt", &format!("text {edit}")), ALWAYS).is_err() {
-                break;
-            }
-            last = edit;
-        }
-        last
+        store.limits = EARLY;
+        (1..=14).take_while(|edit| store.write(1, &draft("a.txt", &version(*edit)), ALWAYS).is_ok()).last().unwrap_or(0)
     };
-    assert_eq!(write(&Desk::new(), &whole), 4);
+    let desk = Desk::new();
+    assert_eq!(write(&desk, &whole), 14);
+    assert_eq!(kinds(&desk), ["1a.patch", "1a.whole", "1b.patch", "1b.whole"]);
     for step in 0..whole.count() {
         for end in [End::Before, End::Half, End::After] {
             let desk = Desk::new();
             let last = write(&desk, &Faulty::ending_at(step, end));
-            assert!(last < 4);
+            assert!(last < 14);
             let found = desk.found();
             let texts: Vec<_> = found.left.iter().map(|left| String::from(&left.text.text)).collect();
-            let good = [format!("text {last}"), format!("text {}", last + 1)];
+            let good = [version(last), version(last + 1)];
             let is_good = if last == 0 { texts.is_empty() || texts == good[1..] } else { good.contains(&texts[0]) };
             assert!(is_good && texts.len() < 2, "{step} {end:?}: {last} was written, and there is {texts:?}");
             // A half one is told of, whatever else there is.
@@ -251,31 +355,100 @@ fn whenever_it_ends_the_last_text_that_was_written_is_there() {
 
 #[test]
 fn whenever_it_ends_what_was_given_up_never_comes_back_as_something_older() {
-    for (step, end) in (0..2).flat_map(|step| [End::Before, End::After].map(|end| (step, end))) {
+    for (step, end) in (0..4).flat_map(|step| [End::Before, End::After].map(|end| (step, end))) {
         let desk = Desk::new();
         let written = Arc::<Faulty>::default();
         let mut store = desk.store(&written);
-        (1..=3).for_each(|edit| _ = store.write(1, &draft("a.txt", &format!("text {edit}")), ALWAYS).unwrap());
+        store.limits = EARLY;
+        (1..=5).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
+        assert_eq!(kinds(&desk).len(), 4);
         store.system = Faulty::ending_at(step, end);
         store.forget(1);
         assert!(!store.clear());
         drop(store);
-        let texts = desk.texts();
-        assert!(texts.is_empty() || texts == ["text 3"], "{step} {end:?}: {texts:?}");
+        let found = desk.found();
+        assert!(found.damaged + found.locked == 0 && found.left.iter().all(|left| !left.is_older));
+        let texts: Vec<_> = found.left.iter().map(|left| String::from(&left.text.text)).collect();
+        assert!(texts.is_empty() || texts == [version(5)], "{step} {end:?}: {texts:?}");
+        found.left.iter().for_each(|left| left.remove().unwrap());
+        drop(found);
+        assert_eq!(fs::read_dir(desk.new_ones()).unwrap().count(), 0, "{step} {end:?}");
     }
+}
+
+/// The changes are damaged, are those of another place, or are made to a whole text that is not there any more.
+#[test]
+fn changes_that_cannot_be_trusted_are_not_made() {
+    let desk = Desk::new();
+    let mut store = desk.store(&Arc::default());
+    store.limits = EARLY;
+    (1..=4).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
+    drop(store);
+    let window = desk.records()[0].parent().unwrap().to_owned();
+    let [first, second] = ["1a.patch", "1b.patch"].map(|name| window.join(name));
+    let (good, other) = (fs::read(&second).unwrap(), fs::read(&first).unwrap());
+    let mut bad: Vec<_> =
+        (0..good.len()).step_by(3).map(|at| [&good[..at], &[good[at] ^ 4], &good[at + 1..]].concat()).collect();
+    bad.extend([good[..good.len() - 1].to_vec(), Vec::new(), other]);
+    for (index, bytes) in bad.iter().enumerate() {
+        fs::write(&second, bytes).unwrap();
+        let found = desk.found();
+        let left = &found.left[0];
+        assert_eq!((String::from(&left.text.text), left.is_older), (version(3), true), "{index}");
+    }
+    fs::write(&second, &good).unwrap();
+    assert_eq!(desk.texts(), [version(4)]);
+    // The whole text of the newer place is gone, and what was changed says that there was a newer one.
+    fs::remove_file(window.join("1b.whole")).unwrap();
+    let found = desk.found();
+    assert_eq!((String::from(&found.left[0].text.text), found.left[0].is_older), (version(3), true));
+}
+
+/// Changes are only right for the text that they were made to, even if that has the right number.
+#[test]
+fn changes_are_checked_against_the_text_that_they_make() {
+    let place = record::Place { window: "w".into(), id: 1, slot: 0 };
+    let draft = draft("a.txt", &version(1));
+    let about = About {
+        place: place.clone(),
+        generation: 1,
+        sequence: 2,
+        written: SystemTime::now(),
+        path: draft.path,
+        root: draft.root,
+        base: (0, 0),
+    };
+    let whole = Whole { generation: 1, print: print(draft.text.pieces()), text: draft.text, size: 0 };
+    let made = changes_to(&whole, &about, &contents(&version(2), false), EARLY).unwrap();
+    let read = |patch: &Patch| record::read_patch(&record::patch(patch), &place);
+    assert_eq!(read(&made).unwrap().apply(&whole.text), Some(contents(&version(2), false)));
+    assert_eq!(made.apply(&contents(&version(3), false)), None);
+    let mut other = made.clone();
+    other.changes[0].bytes[0] ^= 1;
+    assert_eq!(read(&other).unwrap().apply(&whole.text), None);
+    other.changes[0].to = usize::MAX;
+    assert_eq!(read(&other), None);
+    assert_eq!(record::read_patch(&record::whole(&about, &whole.text), &place), None);
+    // A mark at the beginning came or went.
+    assert!(changes_to(&whole, &about, &contents(&version(2), true), EARLY).is_none());
 }
 
 #[test]
 fn a_write_that_fails_leaves_the_last_one_and_the_next_one_works() {
-    for fault in ["protect", "replace", "read", "open"] {
+    for (fault, before) in ["protect", "replace", "read", "open"].into_iter().flat_map(|fault| [(fault, 1), (fault, 4)])
+    {
         let (desk, system) = (Desk::new(), Arc::<Faulty>::default());
         let mut store = desk.store(&system);
-        store.write(1, &draft("a.txt", "first"), ALWAYS).unwrap();
+        store.limits = EARLY;
+        // Once it is the whole text that fails, and once the changes.
+        (1..=before).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
         system.refuse(&[fault]);
         for _ in 0..3 {
-            let error = store.write(1, &draft("a.txt", "second"), ALWAYS).unwrap_err();
+            let error = store.write(1, &draft("a.txt", &version(5)), ALWAYS).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::StorageFull, "{fault}");
-            assert!(!desk.says("second") && !desk.says("a.txt"), "{fault}: nothing is written as it is instead");
+            assert!(!desk.says("one one") && !desk.says("a.txt"), "{fault}: nothing is written as it is instead");
+            // What was there stays, or the new one is there and could not be looked at.
+            assert!([version(before), version(5)].contains(&newest(&store, 1).0), "{fault}");
         }
         system.refuse(&[]);
         store.write(1, &draft("a.txt", "third"), ALWAYS).unwrap();
@@ -545,8 +718,9 @@ fn plain_text_that_cannot_be_protected_is_offered_as_it_is() {
 fn a_child_that_writes_until_it_is_ended() {
     let Some(folder) = std::env::var_os("XVIBECODE_CHILD") else { return };
     let mut store = Store::new(PathBuf::from(folder).join("recovery"), Arc::new(Windows));
-    let body = "x".repeat(300_000);
     for edit in 1.. {
+        // Now and then all of it is another text, and in between only the number.
+        let body = ["x", "y", "z"][edit / 5 % 3].repeat(300_000);
         store.write(1, &draft("a.txt", &format!("{edit} {body}")), ALWAYS).unwrap();
         println!("wrote {edit}");
     }
@@ -582,4 +756,112 @@ fn a_program_that_is_ended_at_any_moment_leaves_what_it_said_was_written() {
         seen.push(last);
     }
     assert!(seen.iter().any(|last| *last > 2), "{seen:?}");
+}
+
+/// Keeps files in memory and counts. What Windows adds when it protects something is added here as well.
+#[derive(Default)]
+struct Sink {
+    files: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    /// Bytes written and read, and how many files were written.
+    counts: Mutex<[u64; 3]>,
+}
+
+impl System for Sink {
+    fn protect(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        Ok([bytes, &[0; 262]].concat())
+    }
+
+    fn open(&self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        Ok(bytes[..bytes.len() - 262].to_vec())
+    }
+
+    fn replace(&self, path: &Path, pieces: &[&[u8]]) -> io::Result<()> {
+        let bytes = pieces.concat();
+        let mut counts = self.counts.lock().unwrap();
+        (counts[0], counts[2]) = (counts[0] + bytes.len() as u64, counts[2] + 1);
+        self.files.lock().unwrap().insert(path.into(), bytes);
+        Ok(())
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let bytes = self.files.lock().unwrap().get(path).cloned().ok_or(ErrorKind::NotFound)?;
+        self.counts.lock().unwrap()[1] += bytes.len() as u64;
+        Ok(bytes)
+    }
+
+    fn size(&self, path: &Path) -> io::Result<u64> {
+        Ok(self.files.lock().unwrap().get(path).ok_or(ErrorKind::NotFound)?.len() as u64)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.files.lock().unwrap().remove(path);
+        Ok(())
+    }
+}
+
+/// An hour of work, with something written every five seconds: how much is written if it is always the whole text, and
+/// how much as it is. Takes a while: `cargo test --release -- --ignored --nocapture an_hour`
+#[test]
+#[ignore = "it measures"]
+fn an_hour_of_work() {
+    const LONG: usize = 15_000_000;
+    const TIMES: usize = 720;
+    // Of which length the text is, where each of the 25 letters goes, and what else is done before it is written.
+    type Work = fn(&mut Rope, usize);
+    fn typed(text: &mut Rope, places: &[usize]) {
+        for (index, letters) in b"abcdefghijklmnopqrstuvwxy".chunks(25usize.div_ceil(places.len())).enumerate() {
+            let at = places[index].min(text.len());
+            text.edit(at..at, str::from_utf8(letters).unwrap());
+        }
+    }
+    let works: [(&str, usize, usize, Work); 8] = [
+        ("typing in one place", LONG, 0, |text, time| typed(text, &[7_000_000 + time * 25])),
+        ("typing at both ends in turn", LONG, 0, |text, time| {
+            typed(text, &[if time % 2 == 0 { 0 } else { usize::MAX }])
+        }),
+        ("typing with three cursors", LONG, 0, |text, _| typed(text, &[14_000_000, 7_000_000, 1000])),
+        ("and 1 MB replaced every 5 minutes", LONG, 0, |text, time| {
+            typed(text, &[7_000_000]);
+            if time % 60 == 59 {
+                text.edit(2_000_000..3_000_000, "r".repeat(1_000_000).as_str());
+            }
+        }),
+        ("and all of it replaced every 5 minutes", LONG, 0, |text, time| {
+            typed(text, &[7_000_000]);
+            if time % 60 == 59 {
+                *text = Rope::from(["s", "t"][time / 60 % 2].repeat(LONG));
+            }
+        }),
+        ("and saved every 30 seconds", LONG, 6, |text, _| typed(text, &[7_000_000])),
+        ("typing in a file of 5 KB", 5000, 0, |text, _| typed(text, &[100])),
+        ("typing in a file of 200 KB", 200_000, 0, |text, _| typed(text, &[100])),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let run = &|(name, length, saved, work): (&'static str, usize, usize, Work), limits: Limits| {
+        let sink = Arc::<Sink>::default();
+        let mut store = Store::new(folder.path().join(format!("{name} {}", limits.small)), sink.clone());
+        store.limits = limits;
+        let mut text = Rope::from("A line of an ordinary text, with words.\n".repeat(length / 40));
+        let mut most = 0;
+        for time in 0..TIMES {
+            work(&mut text, time);
+            let now = Draft { text: Contents { text: text.clone(), bom: false }, ..draft("a.txt", "") };
+            store.write(1, &now, ALWAYS).unwrap();
+            most = most.max(sink.files.lock().unwrap().values().map(Vec::len).sum::<usize>());
+            if saved > 0 && time % saved == saved - 1 {
+                store.forget(1);
+                store.clear();
+            }
+        }
+        let [written, read, files] = *sink.counts.lock().unwrap();
+        (written, read, files, most as u64)
+    };
+    let whole = Limits { small: usize::MAX, ..LIMITS };
+    std::thread::scope(|scope| {
+        let runs = works.map(|work| scope.spawn(move || (work.0, run(work, whole), run(work, LIMITS))));
+        println!("work | always whole: written, read, files, most at once | as it is: the same | less written");
+        for (name, before, now) in runs.map(|run| run.join().unwrap()) {
+            println!("{name} | {before:?} | {now:?} | {:.2} %", 100.0 - now.0 as f64 * 100.0 / before.0 as f64);
+        }
+    });
 }

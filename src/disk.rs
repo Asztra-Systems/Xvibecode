@@ -34,18 +34,20 @@ impl Eq for Contents {}
 /// Whether two texts are the same, whatever pieces they are in. This is asked after every
 /// edit, so nothing is copied.
 pub fn same_text(one: &Rope, other: &Rope) -> bool {
-    if one.len() != other.len() {
-        return false;
-    }
-    let (mut ones, mut others) = (one.iter_chunks(..), other.iter_chunks(..));
+    let pieces = |text| Rope::iter_chunks(text, ..).map(str::as_bytes);
+    one.len() == other.len() && is_same(pieces(one), pieces(other))
+}
+
+/// The same for the pieces themselves.
+pub fn is_same<'a>(mut ones: impl Iterator<Item = &'a [u8]>, mut others: impl Iterator<Item = &'a [u8]>) -> bool {
     let (mut left, mut right): (&[u8], &[u8]) = (&[], &[]);
     loop {
         if left.is_empty() {
-            let Some(next) = ones.next() else { return true };
-            left = next.as_bytes();
+            let Some(next) = ones.next() else { return right.is_empty() && others.all(<[u8]>::is_empty) };
+            left = next;
         } else if right.is_empty() {
             let Some(next) = others.next() else { return false };
-            right = next.as_bytes();
+            right = next;
         } else {
             let both = left.len().min(right.len());
             // What was not edited is the same piece in both.

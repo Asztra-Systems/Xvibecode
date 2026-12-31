@@ -181,7 +181,8 @@ If you do none of it, the text is offered again the next time. What another wind
 The text is in `%LOCALAPPDATA%\Xvibecode\recovery`. Windows encrypts it for your account, together with the path of its file, and the names of the files there say nothing. Text from a private file or a removable drive is there too while it is unsaved. It is removed when you save, undo everything or discard, and does not expire otherwise.
 
 - The encryption depends on your Windows account. Another account cannot open the text, and neither can you after Windows was installed anew or somebody else has reset your password. Text that cannot be opened stays where it is, and a line says so. It does not protect against a program that runs as you.
-- Two copies are written in turn. If the newest cannot be read, the one before it is offered, and says that it is older.
+- Two copies are kept in turn. If the newest cannot be read, the one before it is offered, and says that it is older.
+- Of a text longer than 64 KB, mostly only what has changed is written, so typing in a long file does not write all of it every few seconds.
 - If the text of a file cannot be kept, a bar says why and from when the last copy is. **Retry** tries again at once, which otherwise happens by itself after a while. **Save a Copy…** writes the text to a file you choose.
 
 **Recovery on** at the foot of the window says that all this happens. Press it to read where the text is and to turn it off, for all windows. Then nothing more is written. What was kept before stays, and is still offered, until you save or discard it. To clear all of it away, close Xvibecode and delete the folder `recovery`.

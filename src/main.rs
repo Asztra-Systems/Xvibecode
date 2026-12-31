@@ -4,6 +4,7 @@
 
 mod app;
 mod arrange;
+mod changes;
 mod clip;
 mod diff;
 mod disk;

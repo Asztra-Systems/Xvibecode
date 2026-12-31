@@ -9,12 +9,17 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use floem::views::editor::core::rope::Rope;
+
 use crate::app::Id;
+use crate::changes::{self, Change};
 use crate::disk::Contents;
 
 const OUTSIDE: &[u8] = b"xvibecode protected ";
 const FORMAT: &[u8] = b"1\n";
 const INSIDE: &[u8] = b"xvibecode record 1\n";
+/// One that has only what is different from the whole text in the same place.
+const INSIDE_CHANGES: &[u8] = b"xvibecode changes 1\n";
 
 /// Tells one text from another: a number made of its bytes, and how many there are. It finds accidents. That nobody
 /// changed a record on purpose is what the protection sees to.
@@ -53,7 +58,7 @@ pub struct Place {
 #[derive(Clone, Debug, PartialEq)]
 pub struct About {
     pub place: Place,
-    /// Counts the whole texts in this place.
+    /// Counts the whole texts. Changes have the number of the one that they are made to.
     pub generation: u64,
     /// Counts what was written down of this text. The highest is the newest.
     pub sequence: u64,
@@ -95,8 +100,13 @@ impl<'a> Rest<'a> {
 }
 
 impl About {
-    fn write(&self, to: &mut Vec<u8>) {
-        to.extend(INSIDE);
+    /// The time is kept in thousandths of a second only.
+    pub fn is(&self, other: &Self) -> bool {
+        Self { written: other.written, ..self.clone() } == *other
+    }
+
+    fn write(&self, kind: &[u8], to: &mut Vec<u8>) {
+        to.extend(kind);
         words(to, &self.place.window);
         let written = self.written.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let (id, slot) = (self.place.id, self.place.slot as u64);
@@ -107,8 +117,8 @@ impl About {
         words(to, &self.root.to_string_lossy());
     }
 
-    fn read(from: &mut Rest) -> Option<Self> {
-        (from.take(INSIDE.len() as u64)? == INSIDE).then_some(())?;
+    fn read(kind: &[u8], from: &mut Rest) -> Option<Self> {
+        (from.take(kind.len() as u64)? == kind).then_some(())?;
         let window = from.words()?.to_owned();
         let place = Place { window, id: from.number()?, slot: from.number()?.try_into().ok()? };
         Some(Self {
@@ -127,7 +137,7 @@ impl About {
 pub fn whole(about: &About, text: &Contents) -> Vec<u8> {
     let length = text.pieces().map(<[u8]>::len).sum::<usize>();
     let mut to = Vec::with_capacity(length + 1024);
-    about.write(&mut to);
+    about.write(INSIDE, &mut to);
     number(&mut to, length as u64);
     text.pieces().for_each(|piece| to.extend(piece));
     finish(to)
@@ -143,7 +153,7 @@ fn finish(mut record: Vec<u8>) -> Vec<u8> {
 /// Nothing if it is not exactly what was written for this place.
 pub fn read_whole(record: &[u8], place: &Place) -> Option<(About, Contents)> {
     let mut rest = begin(record)?;
-    let about = About::read(&mut rest).filter(|about| about.place == *place)?;
+    let about = About::read(INSIDE, &mut rest).filter(|about| about.place == *place)?;
     let length = rest.number()?;
     let text = Contents::parse(rest.take(length)?)?;
     rest.0.is_empty().then_some((about, text))
@@ -153,16 +163,69 @@ pub fn read_whole(record: &[u8], place: &Place) -> Option<(About, Contents)> {
 pub fn is_whole(record: &[u8], about: &About, text: &Contents) -> bool {
     let read = || {
         let mut rest = begin(record)?;
-        let found = About::read(&mut rest)?;
+        let found = About::read(INSIDE, &mut rest)?;
         let length = rest.number()?;
         let mut is_same = length == rest.0.len() as u64;
         for piece in text.pieces() {
             is_same &= rest.take(piece.len() as u64)? == piece;
         }
-        // The time is kept in thousandths of a second.
-        Some(is_same && rest.0.is_empty() && About { written: about.written, ..found } == *about)
+        Some(is_same && rest.0.is_empty() && found.is(about))
     };
     read().unwrap_or(false)
+}
+
+/// What makes a newer text of the whole one in the same place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Patch {
+    pub about: About,
+    /// The text that it is made to, and the one that it makes. Both without the mark that a file can begin with, which
+    /// they have in common.
+    pub from: Print,
+    pub to: Print,
+    pub changes: Vec<Change>,
+}
+
+/// Changes, ready to be protected.
+pub fn patch(patch: &Patch) -> Vec<u8> {
+    let mut to = Vec::new();
+    patch.about.write(INSIDE_CHANGES, &mut to);
+    for it in [patch.from.0, patch.from.1, patch.to.0, patch.to.1, patch.changes.len() as u64] {
+        number(&mut to, it);
+    }
+    for Change { from, to: end, bytes } in &patch.changes {
+        [*from, *end, bytes.len()].into_iter().for_each(|it| number(&mut to, it as u64));
+        to.extend(bytes);
+    }
+    finish(to)
+}
+
+/// Nothing if it is not exactly what was written for this place.
+pub fn read_patch(record: &[u8], place: &Place) -> Option<Patch> {
+    let mut rest = begin(record)?;
+    let about = About::read(INSIDE_CHANGES, &mut rest).filter(|about| about.place == *place)?;
+    let (from, to) = ((rest.number()?, rest.number()?), (rest.number()?, rest.number()?));
+    let mut changes = Vec::new();
+    // Each takes some of what is left, so a number that is too high ends by itself.
+    for _ in 0..rest.number()? {
+        let (from, end, length) = (rest.number()?.try_into().ok()?, rest.number()?.try_into().ok()?, rest.number()?);
+        changes.push(Change { from, to: end, bytes: rest.take(length)?.to_vec() });
+    }
+    let is_sound = changes::is_sound(&changes, usize::try_from(from.1).ok()?);
+    (rest.0.is_empty() && is_sound).then_some(Patch { about, from, to, changes })
+}
+
+impl Patch {
+    /// The newer text. Nothing if this was made to another one, or something else comes out.
+    pub fn apply(&self, whole: &Contents) -> Option<Contents> {
+        let older = || whole.text.iter_chunks(..).map(str::as_bytes);
+        if print(older()) != self.from || print(changes::made(older(), &self.changes)) != self.to {
+            return None;
+        }
+        let length = usize::try_from(self.to.1).ok()?;
+        let mut bytes = Vec::with_capacity(length);
+        changes::made(older(), &self.changes).for_each(|piece| bytes.extend(piece));
+        Some(Contents { text: Rope::from(String::from_utf8(bytes).ok()?), bom: whole.bom })
+    }
 }
 
 fn begin(record: &[u8]) -> Option<Rest<'_>> {

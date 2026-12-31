@@ -1,5 +1,9 @@
-//! Where unsaved text is kept: a folder for each window, and in it two files for each text, which are written in turn.
-//! So while one is written the other is whole, and what cannot be read later has one before it.
+//! Where unsaved text is kept: a folder for each window, and in it two places for each text, which are written in turn.
+//! So while one is written the other is complete, and what cannot be read later has one before it.
+//!
+//! A place has the whole text in a file. Of a longer text it can have a second file with what was changed since, made
+//! to that whole one and to nothing else, so no place needs the other one. Once there is much to change, it gets the
+//! whole text again.
 //!
 //! What a window left is read here as well, also the plain text that versions before this one wrote. That is protected,
 //! read again and compared before the plain one goes.
@@ -12,17 +16,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use floem::views::editor::core::rope::Rope;
 use xvc_base::{Expected, fence, patiently, replace_file};
 
 use crate::app::{Id, next_id};
-use crate::disk::Contents;
+use crate::changes;
+use crate::disk::{Contents, is_same};
 use crate::drafts::Draft;
-use crate::record::{self, About, Print, Unread, print};
+use crate::record::{self, About, Patch, Print, Unread, print};
 use crate::seal;
 
-/// The two files of a text.
+/// The two places of a text.
 const SLOTS: [&str; 2] = ["a", "b"];
 const WHOLE: &str = "whole";
+const PATCH: &str = "patch";
 /// One that cannot be read. It stays for whoever wants to look at it, and is not offered.
 const DAMAGED: &str = "damaged";
 /// What an interrupted write leaves.
@@ -46,6 +53,10 @@ pub trait System: Send + Sync {
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         patiently(|| fs::read(path))
+    }
+
+    fn size(&self, path: &Path) -> io::Result<u64> {
+        Ok(fs::metadata(path)?.len())
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {
@@ -98,8 +109,13 @@ impl Place {
     }
 
     /// What there is for a text, in the order in which it can go: whenever that ends, the newest is still the newest.
+    /// Changes without their whole text are nothing.
     fn files(&self, id: Id, first: usize) -> Vec<PathBuf> {
-        [first, 1 - first].map(|slot| self.file(id, slot, WHOLE)).into()
+        [first, 1 - first].into_iter().flat_map(|slot| self.files_of(id, slot)).collect()
+    }
+
+    fn files_of(&self, id: Id, slot: usize) -> [PathBuf; 2] {
+        [WHOLE, PATCH].map(|kind| self.file(id, slot, kind))
     }
 
     fn names(&self) -> Vec<String> {
@@ -111,7 +127,7 @@ impl Place {
     /// that is not from here stays, and the folder with it.
     fn tidy(&self) {
         let names = self.names();
-        if names.iter().any(|name| [WHOLE, plain::DRAFT, DAMAGED].iter().any(|kind| has_ending(name, kind))) {
+        if names.iter().any(|name| [WHOLE, PATCH, plain::DRAFT, DAMAGED].iter().any(|kind| has_ending(name, kind))) {
             return;
         }
         for name in names.iter().filter(|name| *name == LOCK || name.starts_with('.') && has_ending(name, SAVING)) {
@@ -140,10 +156,31 @@ fn is_name(name: &str) -> bool {
     name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// What stands in one of the two files.
+/// When changes are written instead of the whole text.
 #[derive(Clone, Copy)]
+pub struct Limits {
+    /// Up to this length it is always the whole text.
+    pub small: usize,
+    /// The most changes, and the most bytes in them. They are also at most a quarter of the text.
+    pub changes: usize,
+    pub bytes: usize,
+}
+
+const LIMITS: Limits = Limits { small: 64 << 10, changes: 1024, bytes: 256 << 10 };
+
+/// What stands in one of the two places.
 struct Slot {
     sequence: u64,
+    /// The whole text there, if it is long enough for changes. It shares its pieces with the text in the window.
+    whole: Option<Whole>,
+}
+
+struct Whole {
+    generation: u64,
+    text: Contents,
+    print: Print,
+    /// How long its file is.
+    size: u64,
 }
 
 #[derive(Default)]
@@ -157,7 +194,7 @@ struct Text {
 impl Text {
     /// The one that is missing, or else the older one.
     fn next_slot(&self) -> usize {
-        let [first, second] = self.slots.map(|slot| slot.map_or(0, |slot| slot.sequence));
+        let [first, second] = self.slots.each_ref().map(|slot| slot.as_ref().map_or(0, |slot| slot.sequence));
         usize::from(second < first)
     }
 }
@@ -171,12 +208,13 @@ pub struct Store {
     sequence: u64,
     /// What could not be removed yet, and of which text it is.
     leaving: Vec<(Id, Vec<PathBuf>)>,
+    limits: Limits,
     system: Arc<dyn System>,
 }
 
 impl Store {
     pub fn new(all: PathBuf, system: Arc<dyn System>) -> Self {
-        Self { all, place: None, texts: HashMap::new(), sequence: 0, leaving: Vec::new(), system }
+        Self { all, place: None, texts: HashMap::new(), sequence: 0, leaving: Vec::new(), limits: LIMITS, system }
     }
 
     /// Whether what was written before is not there any more, as somebody has cleared it away.
@@ -199,8 +237,6 @@ impl Store {
         self.sequence += 1;
         let text = self.texts.entry(id).or_default();
         let slot = text.next_slot();
-        // Until it is there again, this one does not count. The other one does.
-        text.slots[slot] = None;
         let base = match text.base {
             Some((version, base)) if version == draft.state.1 => base,
             _ => print(draft.base.pieces()),
@@ -215,11 +251,33 @@ impl Store {
             root: draft.root.clone(),
             base,
         };
-        let is_written = write_whole(&*self.system, &place.file(id, slot, WHOLE), &about, &draft.text, is_wanted)?;
-        if is_written {
-            text.slots[slot] = Some(Slot { sequence: about.sequence });
+        let [whole, patch] = place.files_of(id, slot);
+        if let Some(before) = &mut text.slots[slot]
+            && let Some(made) =
+                before.whole.as_ref().and_then(|whole| changes_to(whole, &about, &draft.text, self.limits))
+            && self.system.size(&whole).is_ok_and(|size| Some(size) == before.whole.as_ref().map(|whole| whole.size))
+        {
+            // If it cannot be written, there is still what was there.
+            if let Some(is_written) = write_patch(&*self.system, &patch, &made, is_wanted)? {
+                before.sequence = if is_written { about.sequence } else { before.sequence };
+                return Ok(is_written);
+            }
+            // What is there now is not what was meant. The whole text takes its place.
         }
-        Ok(is_written)
+        // Until it is there again, this one does not count. The other one does.
+        text.slots[slot] = None;
+        let Some(size) = write_whole(&*self.system, &whole, &about, &draft.text, is_wanted)? else { return Ok(false) };
+        // Changes to what was there before are made to nothing now. If they cannot go, whoever reads them sees that.
+        let _ = self.system.remove(&patch);
+        let is_long = draft.text.text.len() > self.limits.small;
+        let whole = is_long.then(|| Whole {
+            generation: about.generation,
+            text: draft.text.clone(),
+            print: print(draft.text.text.iter_chunks(..).map(str::as_bytes)),
+            size,
+        });
+        text.slots[slot] = Some(Slot { sequence: about.sequence, whole });
+        Ok(true)
     }
 
     /// The text was saved or given up. What cannot be removed now is tried again by [`Self::clear`].
@@ -250,23 +308,60 @@ impl Store {
     }
 }
 
-/// Protect, write, read and compare. Whether it was written, as it may not be wanted any more.
+/// What makes this text of the whole one, if that is less than to write all of it. It is tried before it counts.
+fn changes_to(whole: &Whole, about: &About, text: &Contents, limits: Limits) -> Option<Patch> {
+    let length = text.text.len();
+    if length <= limits.small || whole.text.bom != text.bom {
+        return None;
+    }
+    let changes = changes::between(&whole.text.text, &text.text, limits.changes, limits.bytes.min(length / 4))?;
+    let pieces = |text| Rope::iter_chunks(text, ..).map(str::as_bytes);
+    let to = print(pieces(&text.text));
+    let is_right = changes::is_sound(&changes, whole.text.text.len())
+        && is_same(changes::made(pieces(&whole.text.text), &changes), pieces(&text.text));
+    let about = About { generation: whole.generation, ..about.clone() };
+    is_right.then_some(Patch { about, from: whole.print, to, changes })
+}
+
+/// The same as [`write_whole`] for changes. Nothing if something else can be read there afterwards.
+fn write_patch(
+    system: &dyn System,
+    file: &Path,
+    patch: &Patch,
+    is_wanted: &dyn Fn() -> bool,
+) -> io::Result<Option<bool>> {
+    let sealed = system.protect(&record::patch(patch))?;
+    if !is_wanted() {
+        return Ok(Some(false));
+    }
+    system.replace(file, &[&record::head(&sealed), &sealed])?;
+    let found = read(system, file).ok().and_then(|record| record::read_patch(&record, &patch.about.place));
+    // It is the one that made the right text before.
+    let is_it = |found: &Patch| {
+        found.about.is(&patch.about) && (found.from, found.to, &found.changes) == (patch.from, patch.to, &patch.changes)
+    };
+    Ok(found.is_some_and(|found| is_it(&found)).then_some(true))
+}
+
+/// Protect, write, read and compare. How long the file is, or nothing if it is not wanted any more.
 fn write_whole(
     system: &dyn System,
     file: &Path,
     about: &About,
     text: &Contents,
     is_wanted: &dyn Fn() -> bool,
-) -> io::Result<bool> {
+) -> io::Result<Option<u64>> {
     let sealed = system.protect(&record::whole(about, text))?;
     if !is_wanted() {
-        return Ok(false);
+        return Ok(None);
     }
-    system.replace(file, &[&record::head(&sealed), &sealed])?;
+    let head = record::head(&sealed);
+    let size = (head.len() + sealed.len()) as u64;
+    system.replace(file, &[&head, &sealed])?;
     drop(sealed);
     // What is on the disk counts, and not what was meant to be there.
     match read(system, file) {
-        Ok(record) if record::is_whole(&record, about, text) => Ok(true),
+        Ok(record) if record::is_whole(&record, about, text) => Ok(Some(size)),
         Ok(_) | Err(Unread::Damaged) => Err(io::Error::other("What was written could not be read again.")),
         Err(Unread::NotNow(error)) => Err(error),
     }
@@ -356,39 +451,99 @@ pub fn left(all: &Path, plain: &Path, system: &Arc<dyn System>) -> Found {
 
 /// Of which text the name is.
 fn id_of(name: &str) -> Option<Id> {
-    let (name, _) = name.split_once('.').filter(|(_, kind)| *kind == WHOLE)?;
+    let (name, _) = name.split_once('.').filter(|(_, kind)| [WHOLE, PATCH].contains(kind))?;
     SLOTS.iter().find_map(|slot| name.strip_suffix(slot))?.parse().ok()
 }
 
-/// The newest of the two that can be read.
-fn read_text(place: &Arc<Place>, id: Id, system: &Arc<dyn System>, found: &mut Found) {
-    let (mut best, mut damaged, mut locked) = (None::<(usize, About, Contents)>, Vec::new(), None);
-    for slot in 0..SLOTS.len() {
-        let file = place.file(id, slot, WHOLE);
+/// What can be read of a text.
+#[derive(Default)]
+struct Read {
+    best: Option<(usize, About, Contents)>,
+    /// The highest number of what was made for a whole text that is not there.
+    lost: u64,
+    damaged: Vec<PathBuf>,
+    /// Places with something that may be read another time.
+    locked: [bool; 2],
+    why: Option<io::Error>,
+}
+
+impl Read {
+    fn look_at(&mut self, place: &Place, id: Id, slot: usize, system: &dyn System) {
+        let [whole, patch] = place.files_of(id, slot);
         let whose = record::Place { window: place.name.clone(), id, slot };
-        match read_whole(&**system, &file, &whose) {
-            Ok((about, text)) => {
-                if best.as_ref().is_none_or(|(_, best, _)| best.sequence < about.sequence) {
-                    best = Some((slot, about, text));
-                }
+        let mut better = |about: About, text: Contents| {
+            if self.best.as_ref().is_none_or(|(_, best, _)| best.sequence < about.sequence) {
+                self.best = Some((slot, about, text));
             }
-            Err(Unread::NotNow(error)) if error.kind() == ErrorKind::NotFound => {}
-            Err(Unread::NotNow(error)) => locked = Some(error),
-            Err(Unread::Damaged) => damaged.push(file),
+        };
+        let changes =
+            read(system, &patch).and_then(|record| record::read_patch(&record, &whose).ok_or(Unread::Damaged));
+        let whole = match read_whole(system, &whole, &whose) {
+            Ok((about, text)) => {
+                // What was changed is only right for the whole text that it was made to. After that was replaced, what
+                // is left from before means nothing.
+                let is_from_before = |patch: &Patch| patch.about.generation < about.generation;
+                match changes.map(|patch| (is_from_before(&patch), patch)) {
+                    Ok((true, _)) => better(about, text),
+                    Ok((_, made)) if made.about.generation == about.generation => match made.apply(&text) {
+                        Some(newer) => better(made.about, newer),
+                        None => {
+                            better(about, text);
+                            self.damaged.push(patch);
+                        }
+                    },
+                    Ok(_) => {
+                        better(about, text);
+                        self.damaged.push(patch);
+                    }
+                    Err(unread) => {
+                        better(about, text);
+                        self.is_unread(unread, patch, slot);
+                    }
+                }
+                return;
+            }
+            Err(unread) => {
+                self.is_unread(unread, whole, slot);
+                changes
+            }
+        };
+        match whole {
+            Ok(patch) => self.lost = self.lost.max(patch.about.sequence),
+            Err(unread) => self.is_unread(unread, patch, slot),
         }
     }
-    let Some((slot, about, text)) = best else {
-        if let Some(error) = locked {
+
+    fn is_unread(&mut self, unread: Unread, file: PathBuf, slot: usize) {
+        match unread {
+            Unread::NotNow(error) if error.kind() == ErrorKind::NotFound => {}
+            Unread::NotNow(error) => (self.locked[slot], self.why) = (true, Some(error)),
+            Unread::Damaged => self.damaged.push(file),
+        }
+    }
+}
+
+/// The newest that can be read.
+fn read_text(place: &Arc<Place>, id: Id, system: &Arc<dyn System>, found: &mut Found) {
+    let mut read = Read::default();
+    (0..SLOTS.len()).for_each(|slot| read.look_at(place, id, slot, &**system));
+    let Some((slot, about, text)) = read.best else {
+        if let Some(error) = read.why {
             return found.is_locked(&error);
         }
+        if read.damaged.is_empty() {
+            // Changes whose whole text went before them, when this was given up and only that much was done.
+            return place.files(id, 0).iter().for_each(|file| _ = system.remove(file));
+        }
         found.damaged += 1;
-        for file in damaged {
+        for file in read.damaged {
             let mut aside = file.clone().into_os_string();
             aside.push(format!(".{DAMAGED}"));
             let _ = fs::rename(&file, aside);
         }
         return;
     };
+    let is_locked = |slot: usize| read.locked[slot];
     found.left.push(Left {
         id: next_id(),
         path: about.path,
@@ -397,9 +552,13 @@ fn read_text(place: &Arc<Place>, id: Id, system: &Arc<dyn System>, found: &mut F
         base: about.base,
         since: about.written,
         // A damaged one stays with this one, and goes with it. Nobody can tell which was the newer.
-        is_older: !damaged.is_empty() || locked.is_some(),
+        is_older: !read.damaged.is_empty() || read.why.is_some() || read.lost > about.sequence,
         // One that may be read another time stays until then. Nobody has seen it.
-        files: if locked.is_some() { vec![place.file(id, slot, WHOLE)] } else { place.files(id, 1 - slot) },
+        files: [1 - slot, slot]
+            .into_iter()
+            .filter(|slot| !is_locked(*slot))
+            .flat_map(|slot| place.files_of(id, slot))
+            .collect(),
         places: vec![place.clone()],
         system: system.clone(),
     });
