@@ -156,10 +156,14 @@ impl Presses {
     /// something or put it away, and is not for the text or the shell that has the keyboard since. The next press counts
     /// by itself, also when nothing was heard of the release. Every other key goes on for as long as it is held.
     fn is_left_over(&self, pressed: &KeyboardEvent, holder: (Option<ViewId>, bool)) -> bool {
+        let mut presses = self.0.borrow_mut();
+        // While text is composed, the same key has another name, and that press is for nothing here.
+        if !pressed.repeat {
+            presses.remove(&pressed.code);
+        }
         if !matches!(pressed.key, Key::Named(NamedKey::Enter | NamedKey::Escape)) {
             return false;
         }
-        let mut presses = self.0.borrow_mut();
         if pressed.repeat {
             return presses.get(&pressed.code) != Some(&holder);
         }

@@ -160,6 +160,18 @@ fn a_held_enter_that_named_a_file_writes_nothing_into_it() {
     assert_eq!((text(&file).as_str(), test.disk("left/app/new.txt").as_str(), unsaved(&file)), ("", "", false));
 }
 
+/// While text is composed, Windows gives the Enter that ends it another name, and its repeats the usual one.
+#[test]
+fn an_enter_that_ended_what_was_composed_writes_nothing_else() {
+    let mut test = Test::new();
+    let file = test.file("left/app", "src/main.rs");
+    test.hold(NamedKey::Enter, Code::Enter);
+    let before = text(&file);
+    test.window.dispatch_event(pressed(NamedKey::Process, Code::Enter, false));
+    test.go_on_holding(NamedKey::Enter, Code::Enter);
+    assert_eq!(text(&file), before);
+}
+
 /// It may have chosen something there, as in a window of Windows that opens a file.
 #[test]
 fn an_enter_that_went_down_in_another_window_is_for_nothing_here() {

@@ -1207,6 +1207,12 @@ fn a_terminal_says_how_its_shell_ended() {
     assert!(how.contains("exit code 7"), "{how}");
     // What it wrote can still be read, and there is nothing left to ask about.
     assert!(screen(&terminal).contains("exit 7"));
+    // The Enter that ended it can still be held.
+    let held =
+        KeyboardEvent { key: Key::Named(NamedKey::Enter), code: Code::Enter, repeat: true, ..KeyboardEvent::default() };
+    test.window.dispatch_event(Event::Key(held.into()));
+    test.settle();
+    assert_eq!(test.app.terminals().len(), 1);
     test.key(Key::Named(NamedKey::Enter), Modifiers::default());
     assert!(!test.is_asked() && test.app.terminals().is_empty() && !test.shows_bottom());
 }

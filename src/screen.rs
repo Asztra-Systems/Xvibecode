@@ -443,7 +443,10 @@ fn own_key(app: App, terminal: &Rc<Terminal>, pressed: &KeyboardEvent) -> bool {
         Key::Named(NamedKey::PageUp) if held == Modifiers::SHIFT => Scroll::PageUp,
         Key::Named(NamedKey::PageDown) if held == Modifiers::SHIFT => Scroll::PageDown,
         Key::Named(NamedKey::Enter) if matches!(terminal.state.get_untracked(), State::Ended(_)) => {
-            app.close(Closing::Tab(terminal.id));
+            // One that is still held from ending the shell closes nothing.
+            if !pressed.repeat {
+                app.close(Closing::Tab(terminal.id));
+            }
             return true;
         }
         _ => return false,
