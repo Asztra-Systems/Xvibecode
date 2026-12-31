@@ -9,6 +9,8 @@ fn main() {
             .set_icon("assets/brand/xvibecode.ico")
             .set("FileDescription", "Xvibecode")
             .set("ProductName", "Xvibecode")
+            .set("CompanyName", "Asztra Systems")
+            .set("LegalCopyright", "Copyright 2026 Danny Phung")
             .compile()
             .expect("the resource compiler of the Windows SDK, which comes with the build tools for C++");
     }

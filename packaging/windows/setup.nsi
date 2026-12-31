@@ -38,10 +38,10 @@ VIAddVersionKey LegalCopyright "Copyright 2026 Danny Phung"
 !define MUI_UNICON "..\..\assets\brand\xvibecode.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${SIDE}"
 !define MUI_WELCOMEPAGE_TITLE "Install ${NAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs ${NAME} for you alone, in$\r$\n$INSTDIR$\r$\n$\r$\nAn older version there is replaced. Your settings, workspaces and projects stay as they are.$\r$\n$\r$\nTo use Source Control, install Git for Windows as well."
+!define MUI_WELCOMEPAGE_TEXT "This installs ${NAME} for you alone, in$\r$\n$INSTDIR$\r$\n$\r$\nAn older version there is replaced. Your settings, workspaces, projects and text that was kept unsaved stay as they are.$\r$\n$\r$\nTo use Source Control, install Git for Windows as well."
 !define MUI_FINISHPAGE_TITLE "${NAME} is installed"
 !define MUI_FINISHPAGE_TEXT "Open it from the Start menu.$\r$\n$\r$\nTo remove it, go to Installed apps in the settings of Windows."
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes the program and its shortcut. Your settings, workspaces and projects stay as they are."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes the program and its shortcut. Your settings, workspaces, projects and text that was kept unsaved stay as they are."
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
@@ -98,6 +98,7 @@ Section
   File "..\..\src\file_icons\LICENSE-VSCode.txt"
   File "..\..\src\file_icons\NOTICE-Seti.txt"
   File "LICENSE-taffy.txt"
+  File "LICENSE-accesskit-Chromium.txt"
   File "/oname=Rust-crates.txt" "${CRATES}"
   File "/oname=Rust-library.html" "${LIBRARY}"
   ; The shortcut starts the program in this folder.
@@ -123,7 +124,8 @@ Section
   WriteRegDWORD HKCU "${KEY}" "EstimatedSize" $0
 SectionEnd
 
-; Takes away what is above and nothing else.
+; Takes away what is above and nothing else. $LOCALAPPDATA\Xvibecode is the user's: settings, workspaces, which folders
+; are trusted, and the unsaved text in its folders `unsaved` and `recovery`.
 Section Uninstall
   !insertmacro WAIT_UNTIL_CLOSED
   Delete "$INSTDIR\xvibecode.exe"
@@ -136,6 +138,7 @@ Section Uninstall
   Delete "$INSTDIR\licenses\LICENSE-VSCode.txt"
   Delete "$INSTDIR\licenses\NOTICE-Seti.txt"
   Delete "$INSTDIR\licenses\LICENSE-taffy.txt"
+  Delete "$INSTDIR\licenses\LICENSE-accesskit-Chromium.txt"
   Delete "$INSTDIR\licenses\Rust-crates.txt"
   Delete "$INSTDIR\licenses\Rust-library.html"
   RMDir "$INSTDIR\licenses"

@@ -27,7 +27,7 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 
 ## What was checked
 
-Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test. The dates say when something was checked first. The checks were repeated with this version on December 29, 2026, except for the look of each single icon and the taskbar.
+Everything in this part was checked on Windows 11 Home (build 26300) with the release build, 100 % display scaling and a US keyboard, by sending mouse and keyboard input to the window. Apart from Xvibecode's own, all folders were made for the test. The dates say when something was checked first. The checks were repeated on December 29, 2026 with the version of that day, except for the look of each single icon and the taskbar.
 
 ### Git
 
