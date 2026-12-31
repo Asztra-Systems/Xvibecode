@@ -128,7 +128,9 @@ impl Place {
     fn tidy(&self) {
         let names = self.names();
         let has = |kinds: &[&str]| names.iter().any(|name| kinds.iter().any(|kind| has_ending(name, kind)));
-        if has(&[WHOLE, PATCH, plain::DRAFT]) {
+        // While a plain text was written it had another name, and that can be all there is of it. Whoever has read it
+        // sees to that one.
+        if has(&[WHOLE, PATCH]) || names.iter().any(|name| plain::id_of(name).is_some()) {
             return;
         }
         let is_done = !has(&[DAMAGED]);
@@ -190,6 +192,8 @@ struct Whole {
 struct Text {
     /// Nothing where a file is missing or cannot be trusted.
     slots: [Option<Slot>; 2],
+    /// The number of what is in the files of each, also if nobody has seen that it can be read.
+    written: [u64; 2],
     /// Of which version on disk this is the number.
     base: Option<(u64, Print)>,
 }
@@ -261,7 +265,8 @@ impl Store {
             && self.system.size(&whole).is_ok_and(|size| Some(size) == before.whole.as_ref().map(|whole| whole.size))
         {
             // If it cannot be written, there is still what was there.
-            if let Some(is_written) = write_patch(&*self.system, &patch, &made, is_wanted)? {
+            let is_written = write_patch(&*self.system, &patch, &made, is_wanted, &mut text.written[slot])?;
+            if let Some(is_written) = is_written {
                 before.sequence = if is_written { about.sequence } else { before.sequence };
                 return Ok(is_written);
             }
@@ -269,7 +274,9 @@ impl Store {
         }
         // Until it is there again, this one does not count. The other one does.
         text.slots[slot] = None;
-        let Some(size) = write_whole(&*self.system, &whole, &about, &draft.text, is_wanted)? else { return Ok(false) };
+        let written = &mut text.written[slot];
+        let size = write_whole(&*self.system, &whole, &about, &draft.text, is_wanted, written)?;
+        let Some(size) = size else { return Ok(false) };
         // Changes to what was there before are made to nothing now. If they cannot go, whoever reads them sees that.
         let _ = self.system.remove(&patch);
         let is_long = draft.text.text.len() > self.limits.small;
@@ -286,7 +293,7 @@ impl Store {
     /// The text was saved or given up. What cannot be removed now is tried again by [`Self::clear`].
     pub fn forget(&mut self, id: Id) {
         if let (Some(place), Some(text)) = (&self.place, self.texts.remove(&id)) {
-            self.leaving.push((id, place.files(id, text.next_slot())));
+            self.leaving.push((id, place.files(id, usize::from(text.written[1] < text.written[0]))));
         }
     }
 
@@ -346,12 +353,14 @@ fn write_patch(
     file: &Path,
     patch: &Patch,
     is_wanted: &dyn Fn() -> bool,
+    written: &mut u64,
 ) -> io::Result<Option<bool>> {
     let sealed = system.protect(&record::patch(patch))?;
     if !is_wanted() {
         return Ok(Some(false));
     }
     system.replace(file, &[&record::head(&sealed), &sealed])?;
+    *written = patch.about.sequence;
     let found = read(system, file).ok().and_then(|record| record::read_patch(&record, &patch.about.place));
     // It is the one that made the right text before.
     let is_it = |found: &Patch| {
@@ -360,13 +369,15 @@ fn write_patch(
     Ok(found.is_some_and(|found| is_it(&found)).then_some(true))
 }
 
-/// Protect, write, read and compare. How long the file is, or nothing if it is not wanted any more.
+/// Protect, write, read and compare. How long the file is, or nothing if it is not wanted any more. `written` gets the
+/// number of the text as soon as the file has it.
 fn write_whole(
     system: &dyn System,
     file: &Path,
     about: &About,
     text: &Contents,
     is_wanted: &dyn Fn() -> bool,
+    written: &mut u64,
 ) -> io::Result<Option<u64>> {
     let sealed = system.protect(&record::whole(about, text))?;
     if !is_wanted() {
@@ -375,6 +386,7 @@ fn write_whole(
     let head = record::head(&sealed);
     let size = (head.len() + sealed.len()) as u64;
     system.replace(file, &[&head, &sealed])?;
+    *written = about.sequence;
     drop(sealed);
     // Nobody waits for it any more, so it can go at once.
     if !is_wanted() {
@@ -667,7 +679,7 @@ mod plain {
     }
 
     /// A draft is `7.draft`. While it was written it was `.7.draft.….saving`, and one of these can be all there is.
-    fn id_of(name: &str) -> Option<(Id, bool)> {
+    pub fn id_of(name: &str) -> Option<(Id, bool)> {
         let is_whole = !name.starts_with('.');
         let (id, kind) = name.trim_start_matches('.').split_once('.')?;
         let is_one = if is_whole { kind == DRAFT } else { kind.starts_with("draft.") && has_ending(name, SAVING) };
@@ -722,7 +734,7 @@ mod plain {
         found: &mut Found,
         stuck: &mut Vec<Stuck>,
     ) {
-        let (mut good, mut locked) = (None, None);
+        let (mut good, mut locked, mut halves) = (None, None, Vec::new());
         for (is_whole, name) in names.iter().rev() {
             let file = place.folder.join(name);
             match read(&**system, &file) {
@@ -741,10 +753,11 @@ mod plain {
                     let _ = fs::rename(&file, file.with_extension(DAMAGED));
                 }
                 // Half of one, as it was interrupted.
-                Err(_) => {}
+                Err(_) => halves.push(file),
             }
         }
         let Some(old) = good else {
+            halves.iter().for_each(|file| _ = system.remove(file));
             if let Some(error) = locked {
                 found.plain.locked += 1;
                 because(&mut found.plain.why, &error);
@@ -802,7 +815,7 @@ mod plain {
         let Old { path, root, base, text, since } = plain;
         let (path, root) = (path.clone(), root.clone());
         let about = About { place: whose, generation: 1, sequence: 1, written: *since, path, root, base: *base };
-        match write_whole(&**system, &file, &about, text, &|| true) {
+        match write_whole(&**system, &file, &about, text, &|| true, &mut 0) {
             Ok(_) => Ok(file),
             Err(error) => Err((Some(file), error)),
         }

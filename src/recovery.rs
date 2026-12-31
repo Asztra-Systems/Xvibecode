@@ -160,9 +160,12 @@ impl App {
             drafts.is_on()
         });
         if let Err(error) = &kept {
-            let now = if is_on { "on" } else { "off" };
-            self.notice
-                .set(Some(format!("This could not be written down, so it is {now} in this window only. {error}")));
+            let now = match (on, is_on) {
+                (true, true) => "It is on in this window",
+                (true, false) => "It stays off",
+                (false, _) => "It is off in this window until you close it",
+            };
+            self.notice.set(Some(format!("This could not be written down. {now}. {error}")));
         }
     }
 

@@ -377,6 +377,30 @@ fn whenever_it_ends_what_was_given_up_never_comes_back_as_something_older() {
     }
 }
 
+/// It is saved while the newest version is on its way to the disk. What goes first is still the older one.
+#[test]
+fn a_write_that_was_cut_short_does_not_bring_back_the_version_before() {
+    for (step, end) in (0..4).flat_map(|step| [End::Before, End::After].map(|end| (step, end))) {
+        // Once with the whole text, and once with changes.
+        for before in [2, 3] {
+            let desk = Desk::new();
+            let mut store = desk.store(&Arc::default());
+            store.limits = EARLY;
+            (1..=before).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
+            store.limits.small = if before == 2 { usize::MAX } else { store.limits.small };
+            let asked = std::cell::Cell::new(0);
+            let once = || asked.replace(asked.get() + 1) == 0;
+            store.write(1, &draft("a.txt", &version(before + 1)), &once).unwrap();
+            store.system = Faulty::ending_at(step, end);
+            store.forget(1);
+            store.clear();
+            drop(store);
+            let texts = desk.texts();
+            assert!(texts.is_empty() || texts == [version(before + 1)], "{step} {end:?} {before}: {}", texts[0]);
+        }
+    }
+}
+
 /// The changes are damaged, are those of another place, or are made to a whole text that is not there any more.
 #[test]
 fn changes_that_cannot_be_trusted_are_not_made() {
@@ -747,6 +771,27 @@ fn an_interrupted_plain_text_that_cannot_be_read_now_stays() {
     assert_eq!((found.left.len(), found.plain.locked, file.exists()), (0, 1, true));
     drop(found);
     assert_eq!(desk.texts(), ["text"]);
+}
+
+/// It was interrupted before it had its name, and it cannot be protected. Nothing else takes it away either.
+#[test]
+fn an_interrupted_plain_text_that_cannot_be_protected_stays() {
+    for refused in ["protect", "replace", "open"] {
+        let (desk, system) = (Desk::new(), Arc::<Faulty>::default());
+        let file = desk.plain(OLD, ".1.draft.71234-0.saving", &draft("a.txt", "text"));
+        desk.plain(OLD, "2.draft", &draft("b.txt", "other"));
+        fs::write(file.with_file_name(".3.draft.71234-2.saving"), "half").unwrap();
+        system.refuse(&[refused]);
+        let found = desk.found_by(system.clone());
+        assert_eq!((found.left.len(), found.plain.bare, file.exists()), (2, 2, true), "{refused}");
+        assert!(!file.with_file_name(".3.draft.71234-2.saving").exists());
+        system.refuse(&[]);
+        found.left.iter().find(|left| left.path.ends_with("b.txt")).unwrap().remove().unwrap();
+        assert!(file.exists(), "{refused}");
+        drop(found);
+        assert_eq!(desk.texts(), ["text"], "{refused}");
+        assert!(!file.exists());
+    }
 }
 
 /// Windows says that a file is missing when it means the key of the user.
