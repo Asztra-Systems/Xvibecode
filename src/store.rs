@@ -127,10 +127,13 @@ impl Place {
     /// that is not from here stays, and the folder with it.
     fn tidy(&self) {
         let names = self.names();
-        if names.iter().any(|name| [WHOLE, PATCH, plain::DRAFT, DAMAGED].iter().any(|kind| has_ending(name, kind))) {
+        let has = |kinds: &[&str]| names.iter().any(|name| kinds.iter().any(|kind| has_ending(name, kind)));
+        if has(&[WHOLE, PATCH, plain::DRAFT]) {
             return;
         }
-        for name in names.iter().filter(|name| *name == LOCK || name.starts_with('.') && has_ending(name, SAVING)) {
+        let is_done = !has(&[DAMAGED]);
+        let is_left = |name: &&String| is_done && *name == LOCK || name.starts_with('.') && has_ending(name, SAVING);
+        for name in names.iter().filter(is_left) {
             let _ = fs::remove_file(self.folder.join(name));
         }
         let _ = fs::remove_dir(&self.folder);
@@ -287,16 +290,30 @@ impl Store {
         }
     }
 
-    /// Whether everything that was given up is gone.
+    /// Remove what was given up, as far as that is possible now. Whether all of it is gone.
     pub fn clear(&mut self) -> bool {
-        self.leaving.retain_mut(|(_, files)| {
-            // In this order. What cannot go keeps what comes after it.
-            while files.first().is_some_and(|file| self.system.remove(file).is_ok()) {
-                files.remove(0);
-            }
-            !files.is_empty()
-        });
+        (0..self.leaving.len()).for_each(|_| self.clear_one());
         self.leaving.is_empty()
+    }
+
+    /// How many texts were given up and are not removed yet.
+    pub fn given_up(&self) -> usize {
+        self.leaving.len()
+    }
+
+    /// The same for one text. If it cannot go, the others come before it the next time.
+    pub fn clear_one(&mut self) {
+        if self.leaving.is_empty() {
+            return;
+        }
+        let (id, mut files) = self.leaving.remove(0);
+        // In this order. What cannot go keeps what comes after it.
+        while files.first().is_some_and(|file| self.system.remove(file).is_ok()) {
+            files.remove(0);
+        }
+        if !files.is_empty() {
+            self.leaving.push((id, files));
+        }
     }
 
     /// Everything was saved or given up.
@@ -359,17 +376,28 @@ fn write_whole(
     let size = (head.len() + sealed.len()) as u64;
     system.replace(file, &[&head, &sealed])?;
     drop(sealed);
+    // Nobody waits for it any more, so it can go at once.
+    if !is_wanted() {
+        return Ok(None);
+    }
     // What is on the disk counts, and not what was meant to be there.
     match read(system, file) {
         Ok(record) if record::is_whole(&record, about, text) => Ok(Some(size)),
-        Ok(_) | Err(Unread::Damaged) => Err(io::Error::other("What was written could not be read again.")),
+        Ok(_) | Err(Unread::Damaged | Unread::Missing) => {
+            Err(io::Error::other("What was written could not be read again."))
+        }
         Err(Unread::NotNow(error)) => Err(error),
     }
 }
 
 fn read(system: &dyn System, file: &Path) -> Result<Vec<u8>, Unread> {
-    let bytes = system.read(file)?;
-    Ok(system.open(record::unwrap(&bytes)?)?)
+    let bytes = system.read(file).map_err(not_read)?;
+    // Windows has many reasons not to open it, and says of some that a file is missing. That is not this one.
+    system.open(record::unwrap(&bytes)?).map_err(Unread::NotNow)
+}
+
+fn not_read(error: io::Error) -> Unread {
+    if error.kind() == ErrorKind::NotFound { Unread::Missing } else { Unread::NotNow(error) }
 }
 
 fn read_whole(system: &dyn System, file: &Path, place: &record::Place) -> Result<(About, Contents), Unread> {
@@ -384,8 +412,8 @@ pub struct Left {
     pub text: Contents,
     base: Print,
     pub since: SystemTime,
-    /// There was something newer, and it cannot be read.
-    pub is_older: bool,
+    /// There is another copy that cannot be read, or there was one. It may have been newer.
+    pub may_be_older: bool,
     /// All that has to go when it is not needed any more, in this order.
     files: Vec<PathBuf>,
     places: Vec<Arc<Place>>,
@@ -416,13 +444,21 @@ pub struct Found {
     /// How many may be read another time, and why not now.
     pub locked: usize,
     pub why: Option<String>,
+    /// The same of what the versions before this one left as plain text, and how much of it could not be protected or
+    /// removed. All of that can be read by others.
+    pub plain: Plain,
 }
 
-impl Found {
-    fn is_locked(&mut self, error: &io::Error) {
-        self.locked += 1;
-        self.why.get_or_insert_with(|| error.to_string());
-    }
+#[derive(Default)]
+pub struct Plain {
+    pub damaged: usize,
+    pub locked: usize,
+    pub bare: usize,
+    pub why: Option<String>,
+}
+
+fn because(why: &mut Option<String>, error: &io::Error) {
+    why.get_or_insert_with(|| error.to_string());
 }
 
 /// Look for what was left. A window that is still there keeps its own. All of it belongs to whoever asked, until that
@@ -439,10 +475,10 @@ pub fn left(all: &Path, plain: &Path, system: &Arc<dyn System>) -> Found {
         place.tidy();
     }
     // The plain one could not be removed, so it goes together with the other.
-    for (file, plain) in stuck {
-        if let Some(left) = found.left.iter_mut().find(|left| left.files.contains(&file)) {
-            left.files.insert(0, plain.0);
-            left.places.push(plain.1);
+    for plain::Stuck { protected, files, place } in stuck {
+        if let Some(left) = found.left.iter_mut().find(|left| left.files.contains(&protected)) {
+            left.files.splice(0..0, files);
+            left.places.push(place);
         }
     }
     found.left.sort_by_key(|left| std::cmp::Reverse(left.since));
@@ -516,7 +552,7 @@ impl Read {
 
     fn is_unread(&mut self, unread: Unread, file: PathBuf, slot: usize) {
         match unread {
-            Unread::NotNow(error) if error.kind() == ErrorKind::NotFound => {}
+            Unread::Missing => {}
             Unread::NotNow(error) => (self.locked[slot], self.why) = (true, Some(error)),
             Unread::Damaged => self.damaged.push(file),
         }
@@ -529,7 +565,8 @@ fn read_text(place: &Arc<Place>, id: Id, system: &Arc<dyn System>, found: &mut F
     (0..SLOTS.len()).for_each(|slot| read.look_at(place, id, slot, &**system));
     let Some((slot, about, text)) = read.best else {
         if let Some(error) = read.why {
-            return found.is_locked(&error);
+            found.locked += 1;
+            return because(&mut found.why, &error);
         }
         if read.damaged.is_empty() {
             // Changes whose whole text went before them, when this was given up and only that much was done.
@@ -552,7 +589,7 @@ fn read_text(place: &Arc<Place>, id: Id, system: &Arc<dyn System>, found: &mut F
         base: about.base,
         since: about.written,
         // A damaged one stays with this one, and goes with it. Nobody can tell which was the newer.
-        is_older: !read.damaged.is_empty() || read.why.is_some() || read.lost > about.sequence,
+        may_be_older: !read.damaged.is_empty() || read.why.is_some() || read.lost > about.sequence,
         // One that may be read another time stays until then. Nobody has seen it.
         files: [1 - slot, slot]
             .into_iter()
@@ -573,7 +610,7 @@ mod plain {
     const HEAD: &str = "xvibecode unsaved 1";
     pub const DRAFT: &str = "draft";
 
-    struct Plain {
+    struct Old {
         path: PathBuf,
         root: PathBuf,
         base: Print,
@@ -581,14 +618,14 @@ mod plain {
         since: SystemTime,
     }
 
-    impl Plain {
+    impl Old {
         fn is(&self, (about, text): &(About, Contents)) -> bool {
             (&self.path, &self.root, self.base, &self.text) == (&about.path, &about.root, about.base, text)
         }
 
-        fn left(self, file: PathBuf, place: &Arc<Place>, system: &Arc<dyn System>) -> Left {
+        fn left(self, files: Vec<PathBuf>, place: &Arc<Place>, system: &Arc<dyn System>) -> Left {
             let Self { path, root, base, text, since } = self;
-            let (files, places) = (vec![file], vec![place.clone()]);
+            let places = vec![place.clone()];
             Left {
                 id: next_id(),
                 path,
@@ -596,7 +633,7 @@ mod plain {
                 text,
                 base,
                 since,
-                is_older: false,
+                may_be_older: false,
                 files,
                 places,
                 system: system.clone(),
@@ -604,8 +641,8 @@ mod plain {
         }
     }
 
-    fn read(system: &dyn System, file: &Path) -> Result<Plain, Unread> {
-        let bytes = system.read(file)?;
+    fn read(system: &dyn System, file: &Path) -> Result<Old, Unread> {
+        let bytes = system.read(file).map_err(not_read)?;
         let since = fs::metadata(file).and_then(|about| about.modified()).unwrap_or(UNIX_EPOCH);
         let parse = || {
             let rest = bytes.strip_prefix(HEAD.as_bytes())?.strip_prefix(b"\ncheck ")?;
@@ -618,7 +655,7 @@ mod plain {
             let mut next = |name: &str| about.next()?.strip_prefix(name)?.strip_prefix(' ');
             let (path, root, base) = (next("path")?, next("root")?, next("base")?.split_once(' ')?);
             let base = (u64::from_str_radix(base.0, 16).ok()?, base.1.parse().ok()?);
-            Some(Plain { path: path.into(), root: root.into(), base, text: Contents::parse(&rest[end + 2..])?, since })
+            Some(Old { path: path.into(), root: root.into(), base, text: Contents::parse(&rest[end + 2..])?, since })
         };
         parse().ok_or(Unread::Damaged)
     }
@@ -643,11 +680,15 @@ mod plain {
         format!("{:016x}{:016x}", part("first "), part("second "))
     }
 
-    type Old = (PathBuf, Arc<Place>);
+    /// Files that are still there as plain text though there is a protected one, and go together with that.
+    pub struct Stuck {
+        pub protected: PathBuf,
+        pub files: Vec<PathBuf>,
+        pub place: Arc<Place>,
+    }
 
-    /// Protect all that is there. What cannot be protected stays as it is, and is offered from there. This gives back
-    /// what was protected and is still there as well, by the file that it is in now.
-    pub fn bring_over(old: &Path, all: &Path, system: &Arc<dyn System>, found: &mut Found) -> Vec<(PathBuf, Old)> {
+    /// Protect all that is there. What cannot be protected stays as it is, and is offered from there.
+    pub fn bring_over(old: &Path, all: &Path, system: &Arc<dyn System>, found: &mut Found) -> Vec<Stuck> {
         let mut stuck = Vec::new();
         for folder in windows_in(old, is_old_name) {
             let Ok(Some(place)) = Place::claim(folder) else { continue };
@@ -658,12 +699,16 @@ mod plain {
                     texts.entry(id).or_default().push((is_whole, name));
                 }
             }
+            let before = found.plain.locked;
             for (id, mut names) in texts {
-                // The one that was finished comes first.
-                names.sort_by(|one, other| other.cmp(one));
+                // The one that was finished comes last, also when they go.
+                names.sort();
                 bring_one(&place, id, &names, all, system, found, &mut stuck);
             }
-            place.tidy();
+            // One that could not be read now may be all there is of a text, whatever its name.
+            if found.plain.locked == before {
+                place.tidy();
+            }
         }
         stuck
     }
@@ -675,57 +720,92 @@ mod plain {
         all: &Path,
         system: &Arc<dyn System>,
         found: &mut Found,
-        stuck: &mut Vec<(PathBuf, Old)>,
+        stuck: &mut Vec<Stuck>,
     ) {
-        let mut good = None;
-        for (is_whole, name) in names {
+        let (mut good, mut locked) = (None, None);
+        for (is_whole, name) in names.iter().rev() {
             let file = place.folder.join(name);
             match read(&**system, &file) {
-                Ok(plain) => {
-                    good = Some((file, plain));
+                Ok(old) => {
+                    good = Some(old);
                     break;
                 }
-                Err(Unread::NotNow(error)) if *is_whole => return found.is_locked(&error),
+                Err(Unread::NotNow(error)) => {
+                    locked = Some(error);
+                    if *is_whole {
+                        break;
+                    }
+                }
                 Err(Unread::Damaged) if *is_whole => {
-                    found.damaged += 1;
+                    found.plain.damaged += 1;
                     let _ = fs::rename(&file, file.with_extension(DAMAGED));
                 }
                 // Half of one, as it was interrupted.
                 Err(_) => {}
             }
         }
-        let Some((file, plain)) = good else { return };
-        let protected = match protect(place, id, &plain, all, system) {
-            Ok(protected) => protected,
-            // It is at least as safe as it was.
-            Err(_) => return found.left.push(plain.left(file, place, system)),
+        let Some(old) = good else {
+            if let Some(error) = locked {
+                found.plain.locked += 1;
+                because(&mut found.plain.why, &error);
+            }
+            return;
         };
-        // Every copy of it that anybody could read, and the finished one last.
-        let is_gone = names.iter().rev().all(|(_, name)| system.remove(&place.folder.join(name)).is_ok());
-        if !is_gone {
-            stuck.push((protected, (file, place.clone())));
+        // Every copy of it that anybody could read.
+        let files: Vec<_> = names.iter().map(|(_, name)| place.folder.join(name)).collect();
+        let removed = |files: &[PathBuf]| files.iter().try_for_each(|file| system.remove(file));
+        let (protected, result) = match protect(place, id, &old, all, system) {
+            Ok(protected) => (protected, removed(&files)),
+            Err((written, error)) => {
+                found.plain.bare += 1;
+                because(&mut found.plain.why, &error);
+                // It is at least as safe as it was. What was written of it and could not be checked must not come back
+                // by itself, and if it cannot go, both go together.
+                match written.filter(|written| system.remove(written).is_err()) {
+                    None => found.left.push(old.left(files, place, system)),
+                    Some(protected) => stuck.push(Stuck { protected, files, place: place.clone() }),
+                }
+                return;
+            }
+        };
+        if let Err(error) = result {
+            found.plain.bare += 1;
+            because(&mut found.plain.why, &error);
+            stuck.push(Stuck { protected, files, place: place.clone() });
         }
     }
 
-    fn protect(place: &Place, id: Id, plain: &Plain, all: &Path, system: &Arc<dyn System>) -> io::Result<PathBuf> {
-        fence::check(all)?;
-        fs::create_dir_all(all)?;
-        let folder = all.join(new_name(&place.name));
-        match fs::create_dir(&folder) {
-            Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
-            _ => {}
-        }
-        let new = Place::claim(folder)?.ok_or_else(|| io::Error::other("Another window has it."))?;
+    /// The file that it is in now. Without success, the one that may have it all the same.
+    fn protect(
+        place: &Place,
+        id: Id,
+        plain: &Old,
+        all: &Path,
+        system: &Arc<dyn System>,
+    ) -> Result<PathBuf, (Option<PathBuf>, io::Error)> {
+        let claim = || {
+            fence::check(all)?;
+            fs::create_dir_all(all)?;
+            let folder = all.join(new_name(&place.name));
+            match fs::create_dir(&folder) {
+                Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
+                _ => {}
+            }
+            Place::claim(folder)?.ok_or_else(|| io::Error::other("Another window has it."))
+        };
+        let new = claim().map_err(|error| (None, error))?;
         let (file, slot) = (new.file(id, 0, WHOLE), 0);
         let whose = record::Place { window: new.name.clone(), id, slot };
         if read_whole(&**system, &file, &whose).is_ok_and(|found| plain.is(&found)) {
             return Ok(file);
         }
-        let Plain { path, root, base, text, since } = plain;
+        let Old { path, root, base, text, since } = plain;
         let (path, root) = (path.clone(), root.clone());
         let about = About { place: whose, generation: 1, sequence: 1, written: *since, path, root, base: *base };
-        write_whole(&**system, &file, &about, text, &|| true)?;
-        Ok(file)
+        match write_whole(&**system, &file, &about, text, &|| true) {
+            Ok(_) => Ok(file),
+            Err(error) => Err((Some(file), error)),
+        }
     }
 }
 

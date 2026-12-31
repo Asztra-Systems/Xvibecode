@@ -7,6 +7,7 @@
 //! How it is written is in [`crate::store`].
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -28,6 +29,9 @@ const AGAIN_AFTER: Duration = Duration::from_secs(5);
 const AGAIN_AT_LAST: Duration = Duration::from_secs(60);
 /// How long the end of a session may be held up. Windows itself waits for five seconds.
 const LAST_WRITE: Duration = Duration::from_millis(2500);
+/// How long closing the window may wait for a write to end, so that nothing comes back that was given up. That it takes
+/// more than a moment is rare.
+const LAST_CLEAR: Duration = Duration::from_secs(15);
 
 /// The text of a file that is not saved. To copy it costs next to nothing.
 #[derive(Clone)]
@@ -54,6 +58,8 @@ impl Draft {
 pub struct Trouble {
     pub why: String,
     pub files: Vec<Id>,
+    /// How often it was tried, so that whoever shows this looks at the time again.
+    pub failures: u32,
 }
 
 struct Wanted {
@@ -78,15 +84,21 @@ struct State {
     /// What an earlier window left, and is open in this one. It goes when this one has written it down.
     /// With the edit that brought it in.
     taken: HashMap<Id, (u64, Arc<Left>)>,
+    /// The same, and not needed any more.
+    gone: Vec<Arc<Left>>,
     /// Nothing more is written. What is written down stays until it is saved or given up.
     is_off: bool,
     /// The user has said no in this window, which could not be written down.
     is_refused: bool,
     /// Do not wait for a pause, and try each once.
     is_urgent: bool,
-    /// Something that was given up could not be removed, and it is tried again then.
+    /// When to remove what was given up.
     clear_at: Option<Instant>,
     is_running: bool,
+    /// The thread waits, and nothing is left to do now.
+    is_idle: bool,
+    /// How often a write has failed.
+    failures: u32,
     end: Option<End>,
 }
 
@@ -95,7 +107,8 @@ impl State {
         let failed = self.wanted.iter().filter(|_| !self.is_off);
         let mut failed: Vec<_> = failed.filter_map(|(id, wanted)| Some((*id, wanted.why.clone()?))).collect();
         failed.sort();
-        Some(Trouble { why: failed.first()?.1.clone(), files: failed.into_iter().map(|(id, _)| id).collect() })
+        let why = failed.first()?.1.clone();
+        Some(Trouble { why, files: failed.into_iter().map(|(id, _)| id).collect(), failures: self.failures })
     }
 }
 
@@ -109,7 +122,7 @@ enum End {
 
 enum Step {
     Forget(Vec<Id>, Vec<Arc<Left>>),
-    /// Try again to remove what could not be removed.
+    /// Remove one of the texts that were given up. More than one could take up the time for a write.
     Clear,
     Write(Id, Draft),
     End(End),
@@ -120,7 +133,7 @@ struct Shared {
     /// taken care of.
     all: Option<PathBuf>,
     /// Whether this user wants it. Asked before every write, as another window may have been told.
-    is_allowed: Box<dyn Fn() -> bool + Send + Sync>,
+    is_allowed: Box<dyn Fn() -> io::Result<bool> + Send + Sync>,
     system: Arc<dyn System>,
     state: Mutex<State>,
     /// Something is to be done, and something was done.
@@ -138,10 +151,10 @@ impl Drafts {
     pub fn new(
         all: Option<PathBuf>,
         system: Arc<dyn System>,
-        is_allowed: impl Fn() -> bool + Send + Sync + 'static,
+        is_allowed: impl Fn() -> io::Result<bool> + Send + Sync + 'static,
         changed: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        let state = Mutex::new(State { is_off: !is_allowed(), ..State::default() });
+        let state = Mutex::new(State { is_off: !is_allowed().unwrap_or(false), ..State::default() });
         let (is_allowed, changed, begin, done) =
             (Box::new(is_allowed), Box::new(changed), <_>::default(), <_>::default());
         Self(Arc::new(Shared { all, is_allowed, system, state, begin, done, changed }))
@@ -172,7 +185,8 @@ impl Drafts {
                 }
             }
         }
-        if is_new || is_less {
+        // Without a thread it is tried again with each edit to have one.
+        if is_new || is_less || !state.is_running && !state.wanted.is_empty() {
             self.0.go_on(state);
         } else {
             drop(state);
@@ -185,7 +199,9 @@ impl Drafts {
     /// This file has the text of `left` since this edit.
     pub fn take(&self, id: Id, edit: u64, left: Arc<Left>) {
         let mut state = self.0.state();
-        state.taken.insert(id, (edit, left));
+        // The one before was saved or given up, and the thread had no time for it yet.
+        let before = state.taken.insert(id, (edit, left));
+        state.gone.extend(before.map(|(_, left)| left));
         self.0.go_on(state);
     }
 
@@ -214,7 +230,8 @@ impl Drafts {
     pub fn look_whether_on(&self) {
         let is_allowed = (self.0.is_allowed)();
         let mut state = self.0.state();
-        let is_off = !is_allowed || state.is_refused;
+        // If nobody can tell now, it stays as it is.
+        let is_off = is_allowed.map_or(state.is_off, |is_allowed| !is_allowed) || state.is_refused;
         if state.is_off != is_off {
             state.is_off = is_off;
             self.0.go_on(state);
@@ -236,7 +253,13 @@ impl Drafts {
     /// Write what is unsaved without waiting for a pause. Whether it is written, if `limit` was enough.
     #[cfg(test)]
     pub fn write_now(&self, limit: Duration) -> bool {
-        self.0.write_now(limit)
+        let is_written = self.0.write_now(limit);
+        let end = Instant::now() + limit;
+        // And what was given up is gone.
+        while self.0.state().is_running && !self.0.state().is_idle && Instant::now() < end {
+            thread::sleep(Duration::from_millis(1));
+        }
+        is_written
     }
 
     /// End as if the program had been ended.
@@ -280,11 +303,13 @@ impl Shared {
             let began = thread::Builder::new().name("drafts".into()).spawn(move || shared.run());
             state.is_running = began.is_ok();
             if let Err(error) = began {
+                state.failures += 1;
                 state.wanted.values_mut().for_each(|wanted| wanted.why = Some(error.to_string()));
                 drop(state);
                 return (self.changed)();
             }
         }
+        state.is_idle = false;
         drop(state);
         self.begin.notify_all();
     }
@@ -293,7 +318,7 @@ impl Shared {
         let mut state = self.state();
         state.end.get_or_insert(end);
         self.begin.notify_all();
-        let limit = Instant::now() + LAST_WRITE;
+        let limit = Instant::now() + if end == End::Clean { LAST_CLEAR } else { LAST_WRITE };
         while state.is_running && Instant::now() < limit {
             let wait = limit.saturating_duration_since(Instant::now());
             state = self.done.wait_timeout(state, wait).unwrap_or_else(PoisonError::into_inner).0;
@@ -327,13 +352,16 @@ impl Shared {
             let gone = |id: &&Id| !state.wanted.contains_key(id);
             let tried: Vec<_> = state.tried.iter().filter(gone).copied().collect();
             let taken: Vec<_> = state.taken.keys().filter(gone).copied().collect();
-            if !tried.is_empty() || !taken.is_empty() {
+            if !tried.is_empty() || !taken.is_empty() || !state.gone.is_empty() {
                 for id in &tried {
                     state.tried.remove(id);
                     state.kept.remove(id);
                 }
-                let taken = taken.iter().filter_map(|id| state.taken.remove(id)).map(|(_, left)| left).collect();
-                return Step::Forget(tried, taken);
+                let taken: Vec<_> =
+                    taken.iter().filter_map(|id| state.taken.remove(id)).map(|(_, left)| left).collect();
+                let mut gone = std::mem::take(&mut state.gone);
+                gone.extend(taken);
+                return Step::Forget(tried, gone);
             }
             let now = Instant::now();
             let is_due = |(id, wanted): (&Id, &Wanted)| {
@@ -363,11 +391,13 @@ impl Shared {
                 state.clear_at = None;
                 return Step::Clear;
             }
+            state.is_idle = true;
             let next = first.map(|(at, _)| at).into_iter().chain(state.clear_at).min();
             state = match next {
                 Some(at) => self.begin.wait_timeout(state, at - now).unwrap_or_else(PoisonError::into_inner).0,
                 None => self.begin.wait(state).unwrap_or_else(PoisonError::into_inner),
             };
+            state.is_idle = false;
         }
     }
 
@@ -375,6 +405,7 @@ impl Shared {
         let mut store = self.all.clone().map(|all| Store::new(all, self.system.clone()));
         // What earlier windows left and is not needed any more, but could not be removed yet.
         let mut leaving = Vec::<Arc<Left>>::new();
+        let mut to_try = 0;
         loop {
             match self.next() {
                 Step::Write(id, draft) => {
@@ -385,7 +416,26 @@ impl Shared {
                     store.iter_mut().for_each(|store| kept.iter().for_each(|id| store.forget(*id)));
                     leaving.extend(taken);
                 }
-                Step::Clear => {}
+                // If one cannot be removed it is offered again some day, which is better than one that is missing.
+                Step::Clear => {
+                    // All of them get their turn before one is tried again.
+                    let (own, others) = (store.as_ref().map_or(0, Store::given_up), leaving.len());
+                    if to_try == 0 {
+                        to_try = own + others;
+                    }
+                    if to_try > own && others > 0 {
+                        let left = leaving.remove(0);
+                        leaving.extend(Some(left).filter(|left| left.remove().is_err()));
+                    } else if let Some(store) = &mut store {
+                        store.clear_one();
+                    }
+                    to_try = to_try.saturating_sub(1);
+                    if leaving.len() + store.as_ref().map_or(0, Store::given_up) > 0 {
+                        let wait = if to_try == 0 { AGAIN_AFTER } else { Duration::ZERO };
+                        self.state().clear_at = Some(Instant::now() + wait);
+                    }
+                    continue;
+                }
                 Step::End(end) => {
                     let (kept, taken) = {
                         let mut state = self.state();
@@ -393,6 +443,7 @@ impl Shared {
                         if end == End::Leave {
                             state.taken.clear();
                         }
+                        leaving.append(&mut state.gone);
                         (std::mem::take(&mut state.kept), std::mem::take(&mut state.taken))
                     };
                     leaving.extend(taken.into_values().map(|(_, left)| left));
@@ -408,18 +459,16 @@ impl Shared {
                     return self.done.notify_all();
                 }
             }
-            // If one cannot be removed it is offered again some day, which is better than one that is missing.
-            leaving.retain(|left| left.remove().is_err());
-            let is_clear = store.as_mut().is_none_or(Store::clear);
-            if !is_clear || !leaving.is_empty() {
-                self.state().clear_at.get_or_insert(Instant::now() + AGAIN_AFTER);
-            }
+            // Whatever has to be written comes first.
+            to_try = 0;
+            self.state().clear_at = Some(Instant::now());
         }
     }
 
     /// Gives back what an earlier window left of this text, which is not needed any more then.
     fn write(&self, store: &mut Store, id: Id, draft: Draft) -> Option<Arc<Left>> {
-        if !(self.is_allowed)() {
+        let is_allowed = (self.is_allowed)();
+        if let Ok(false) = is_allowed {
             self.state().is_off = true;
             (self.changed)();
             return None;
@@ -432,7 +481,7 @@ impl Shared {
             let state = self.state();
             !state.is_off && state.end != Some(End::Clean) && state.wanted.contains_key(&id)
         };
-        let written = store.write(id, &draft, &is_wanted);
+        let written = is_allowed.and_then(|_| store.write(id, &draft, &is_wanted));
         let mut state = self.state();
         let before = state.trouble();
         let mut taken = None;
@@ -448,6 +497,7 @@ impl Shared {
                 }
             }
             Err(error) => {
+                state.failures = state.failures.wrapping_add(1);
                 if let Some(wanted) = state.wanted.get_mut(&id) {
                     let wait = (AGAIN_AFTER * 2u32.pow(wanted.failures.min(8))).min(AGAIN_AT_LAST);
                     (wanted.failures, wanted.why) = (wanted.failures + 1, Some(error.to_string()));
@@ -511,9 +561,9 @@ mod session {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use std::fs;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::{fs, io};
 
     use floem::views::editor::core::rope::Rope;
     use tempfile::TempDir;
@@ -534,7 +584,7 @@ mod tests {
     }
 
     fn drafts(folder: &TempDir) -> Drafts {
-        Drafts::new(Some(all(folder)), Arc::new(Windows), || true, || ())
+        Drafts::new(Some(all(folder)), Arc::new(Windows), || Ok(true), || ())
     }
 
     fn take(folder: &TempDir) -> Vec<Left> {
@@ -649,7 +699,7 @@ mod tests {
             let (folder, gate, is_on) =
                 (tempfile::tempdir().unwrap(), Arc::<Gate>::default(), Arc::new(AtomicBool::new(true)));
             let asked = is_on.clone();
-            let drafts = Drafts::new(Some(all(&folder)), gate.clone(), move || asked.load(Ordering::SeqCst), || ());
+            let drafts = Drafts::new(Some(all(&folder)), gate.clone(), move || Ok(asked.load(Ordering::SeqCst)), || ());
             drafts.follow(vec![(1, draft("a.txt", "first", 1))]);
             assert!(drafts.write_now(SOON));
             gate.waits.store(true, Ordering::SeqCst);
@@ -678,7 +728,8 @@ mod tests {
     fn a_text_that_was_there_goes_when_it_is_saved_though_it_is_off() {
         let (folder, is_on) = (tempfile::tempdir().unwrap(), Arc::new(AtomicBool::new(true)));
         let asked = is_on.clone();
-        let drafts = Drafts::new(Some(all(&folder)), Arc::new(Windows), move || asked.load(Ordering::SeqCst), || ());
+        let drafts =
+            Drafts::new(Some(all(&folder)), Arc::new(Windows), move || Ok(asked.load(Ordering::SeqCst)), || ());
         let texts = |edit| vec![(1, draft("a.txt", "a", edit)), (2, draft("b.txt", "b", edit))];
         drafts.follow(texts(1));
         assert!(drafts.write_now(SOON) && records(&folder) == 2);
@@ -706,7 +757,7 @@ mod tests {
             (tempfile::tempdir().unwrap(), Arc::<Gate>::default(), Arc::new(AtomicUsize::new(0)));
         let count = told.clone();
         let changed = move || _ = count.fetch_add(1, Ordering::SeqCst);
-        let drafts = Drafts::new(Some(all(&folder)), gate.clone(), || true, changed);
+        let drafts = Drafts::new(Some(all(&folder)), gate.clone(), || Ok(true), changed);
         drafts.follow(vec![(1, draft("a.txt", "first", 1))]);
         assert!(drafts.write_now(SOON));
         let since = drafts.kept_since(1);
@@ -716,27 +767,128 @@ mod tests {
             assert!(!drafts.write_now(SOON));
         }
         assert_eq!(drafts.trouble().unwrap().files, [1]);
-        assert_eq!((told.load(Ordering::SeqCst), drafts.kept_since(1)), (1, since));
+        // Each time, so that how long it has been so is looked at again.
+        assert_eq!((told.load(Ordering::SeqCst), drafts.kept_since(1)), (3, since));
         // It waits longer each time, and not for ever.
         let wait = drafts.0.state().wanted[&1].again_at.unwrap() - Instant::now();
         assert!(wait > AGAIN_AFTER * 3 && wait <= AGAIN_AT_LAST);
         gate.is_shut.store(false, Ordering::SeqCst);
         drafts.try_again();
         assert!(drafts.write_now(SOON) && drafts.trouble().is_none());
-        assert!(told.load(Ordering::SeqCst) == 2 && drafts.kept_since(1) > since);
+        assert!(told.load(Ordering::SeqCst) == 4 && drafts.kept_since(1) > since);
         // It is over as well when nothing is unsaved any more.
         gate.is_shut.store(true, Ordering::SeqCst);
         drafts.follow(vec![(1, draft("a.txt", "third", 9))]);
         assert!(!drafts.write_now(SOON));
         drafts.follow(Vec::new());
-        assert!(drafts.trouble().is_none() && told.load(Ordering::SeqCst) == 4);
+        assert!(drafts.trouble().is_none() && told.load(Ordering::SeqCst) == 6);
+    }
+
+    /// Files that somebody holds take their time each. The texts that are to be written come first.
+    #[test]
+    fn what_cannot_be_removed_does_not_keep_a_text_from_being_written() {
+        struct Slow(AtomicUsize);
+        impl System for Slow {
+            fn remove(&self, _: &Path) -> io::Result<()> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                thread::sleep(Duration::from_millis(300));
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        let (folder, slow) = (tempfile::tempdir().unwrap(), Arc::new(Slow(AtomicUsize::new(0))));
+        let drafts = Drafts::new(Some(all(&folder)), slow.clone(), || Ok(true), || ());
+        drafts.follow((0..6).map(|id| (id, draft(&format!("{id}.txt"), "text", 1))).collect());
+        assert!(drafts.0.write_now(SOON));
+        drafts.follow(vec![(7, draft("7.txt", "text", 1)), (8, draft("8.txt", "text", 1))]);
+        let begun = Instant::now();
+        assert!(drafts.0.write_now(SOON));
+        assert!(begun.elapsed() < Duration::from_millis(900), "{:?}", begun.elapsed());
+        wait_until(|| slow.0.load(Ordering::SeqCst) >= 6);
+        drop(drafts);
+        assert_eq!(found(&folder).len(), 8);
+    }
+
+    #[test]
+    fn what_cannot_be_removed_does_not_keep_the_others_here() {
+        struct Held;
+        impl System for Held {
+            fn remove(&self, _: &Path) -> io::Result<()> {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let earlier = drafts(&folder);
+        earlier.follow(vec![(1, draft("a.txt", "a", 1)), (2, draft("b.txt", "b", 1))]);
+        assert!(earlier.write_now(SOON));
+        drop(earlier);
+        let found = left(&all(&folder), &folder.path().join("old"), &(Arc::new(Held) as Arc<dyn System>)).left;
+        let drafts = drafts(&folder);
+        let texts = [("a.txt", 1), ("b.txt", 2), ("c.txt", 3)].map(|(name, id)| (id, draft(name, "more", 1)));
+        drafts.follow(texts.to_vec());
+        found.into_iter().zip(1..).for_each(|(left, id)| drafts.take(id, 1, Arc::new(left)));
+        assert!(drafts.write_now(SOON) && records(&folder) == 5);
+        drafts.follow(Vec::new());
+        wait_until(|| records(&folder) == 2);
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_read_is_no_yes() {
+        let (folder, said) = (tempfile::tempdir().unwrap(), Arc::new(AtomicUsize::new(0)));
+        let asked = said.clone();
+        let is_allowed = move || match asked.load(Ordering::SeqCst) {
+            0 => Err(io::ErrorKind::PermissionDenied.into()),
+            said => Ok(said == 1),
+        };
+        let drafts = Drafts::new(Some(all(&folder)), Arc::new(Windows), is_allowed, || ());
+        assert!(!drafts.is_on());
+        for (now, is_on) in [(1, true), (0, true), (2, false), (0, false)] {
+            said.store(now, Ordering::SeqCst);
+            drafts.look_whether_on();
+            assert_eq!(drafts.is_on(), is_on);
+        }
+        said.store(1, Ordering::SeqCst);
+        drafts.look_whether_on();
+        said.store(0, Ordering::SeqCst);
+        drafts.follow(vec![(1, draft("a.txt", "text", 1))]);
+        assert!(!drafts.write_now(SOON) && drafts.trouble().is_some() && records(&folder) == 0);
+    }
+
+    /// Two windows have left the same file. The first text is opened and saved while the thread is busy.
+    #[test]
+    fn a_text_that_was_opened_and_saved_goes_though_another_takes_its_place() {
+        let folder = tempfile::tempdir().unwrap();
+        for text in ["one", "two"] {
+            let earlier = drafts(&folder);
+            earlier.follow(vec![(1, draft("a.txt", text, 1))]);
+            assert!(earlier.write_now(SOON));
+        }
+        let mut left = take(&folder).into_iter().map(Arc::new).collect::<Vec<_>>();
+        let gate = Arc::<Gate>::default();
+        let drafts = Drafts::new(Some(all(&folder)), gate.clone(), || Ok(true), || ());
+        gate.waits.store(true, Ordering::SeqCst);
+        drafts.follow(vec![(9, draft("b.txt", "busy", 1))]);
+        drafts.0.hurry();
+        wait_until(|| gate.asked.load(Ordering::SeqCst) == 1);
+        let second = left.pop().unwrap();
+        for (edit, left) in [(1, left.pop().unwrap()), (3, second)] {
+            drafts.follow(vec![
+                (1, draft("a.txt", &String::from(&left.text.text), edit)),
+                (9, draft("b.txt", "busy", 1)),
+            ]);
+            drafts.take(1, edit, left);
+            drafts.follow(vec![(9, draft("b.txt", "busy", 1))]);
+        }
+        gate.waits.store(false, Ordering::SeqCst);
+        assert!(drafts.write_now(SOON));
+        drop(drafts);
+        assert_eq!(found(&folder), [("b.txt".into(), "busy".into())]);
     }
 
     #[test]
     fn a_write_that_could_not_be_checked_goes_when_the_text_is_saved() {
         let (folder, gate) = (tempfile::tempdir().unwrap(), Arc::<Gate>::default());
         gate.is_blind.store(true, Ordering::SeqCst);
-        let drafts = Drafts::new(Some(all(&folder)), gate, || true, || ());
+        let drafts = Drafts::new(Some(all(&folder)), gate, || Ok(true), || ());
         drafts.follow(vec![(1, draft("a.txt", "text", 1))]);
         assert!(!drafts.write_now(SOON) && records(&folder) == 1);
         drafts.follow(Vec::new());
@@ -769,7 +921,7 @@ mod tests {
         drop(earlier);
 
         // Where nothing is kept, it stays until it is saved or given up.
-        let off = Drafts::new(Some(all(&folder)), Arc::new(Windows), || false, || ());
+        let off = Drafts::new(Some(all(&folder)), Arc::new(Windows), || Ok(false), || ());
         off.follow(vec![(7, draft("a.txt", "left", 3))]);
         off.take(7, 3, Arc::new(take(&folder).remove(0)));
         assert!(off.write_now(SOON));
@@ -777,7 +929,7 @@ mod tests {
         assert_eq!(records(&folder), 1);
 
         let gate = Arc::<Gate>::default();
-        let drafts = Drafts::new(Some(all(&folder)), gate.clone(), || true, || ());
+        let drafts = Drafts::new(Some(all(&folder)), gate.clone(), || Ok(true), || ());
         gate.is_shut.store(true, Ordering::SeqCst);
         drafts.follow(vec![(7, draft("a.txt", "left", 3))]);
         drafts.take(7, 3, Arc::new(take(&folder).remove(0)));

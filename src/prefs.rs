@@ -77,11 +77,15 @@ impl Prefs {
         Some(self.folder.as_ref()?.join("unsaved"))
     }
 
-    /// Whether it is kept. It is, unless this user has said no.
-    pub fn keeps_unsaved_text(&self) -> bool {
-        let file = self.folder().map(|folder| folder.join("unsaved.txt"));
-        let said = file.and_then(|file| patiently(|| fs::read_to_string(&file)));
-        said.map_or(true, |said| said.trim() != "off")
+    /// Whether it is kept. It is, unless this user has said no. An error is no answer.
+    pub fn keeps_unsaved_text(&self) -> io::Result<bool> {
+        let file = self.folder()?.join("unsaved.txt");
+        match patiently(|| fs::read(&file)) {
+            // People were told to write it by hand, and not every program does that in UTF-8.
+            Ok(said) => Ok(!said.into_iter().filter(u8::is_ascii_alphabetic).eq(*b"off")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn set_keeps_unsaved_text(&self, keeps: bool) -> io::Result<()> {
@@ -259,14 +263,20 @@ mod tests {
     fn unsaved_text_is_kept_until_somebody_says_no() {
         let folder = tempfile::tempdir().unwrap();
         let prefs = Prefs::in_folder(folder.path().join("prefs"));
-        assert!(prefs.keeps_unsaved_text());
+        assert!(prefs.keeps_unsaved_text().unwrap());
         for keeps in [false, true, false] {
             prefs.set_keeps_unsaved_text(keeps).unwrap();
-            assert_eq!(prefs.keeps_unsaved_text(), keeps);
+            assert_eq!(prefs.keeps_unsaved_text().unwrap(), keeps);
         }
-        // As people were told to write it by hand.
-        fs::write(folder.path().join("prefs/unsaved.txt"), "off").unwrap();
-        assert!(!prefs.keeps_unsaved_text());
+        // As people were told to write it by hand, with what some programs make of that.
+        let file = folder.path().join("prefs/unsaved.txt");
+        for off in [&b"off"[..], b"\xEF\xBB\xBFoff\r\n", b"\xFF\xFEo\0f\0f\0\r\0\n\0"] {
+            fs::write(&file, off).unwrap();
+            assert!(!prefs.keeps_unsaved_text().unwrap());
+        }
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(prefs.keeps_unsaved_text().is_err());
     }
 
     #[test]

@@ -181,13 +181,13 @@ If you do none of it, the text is offered again the next time. What another wind
 The text is in `%LOCALAPPDATA%\Xvibecode\recovery`. Windows encrypts it for your account, together with the path of its file, and the names of the files there say nothing. Text from a private file or a removable drive is there too while it is unsaved. It is removed when you save, undo everything or discard, and does not expire otherwise.
 
 - The encryption depends on your Windows account. Another account cannot open the text, and neither can you after Windows was installed anew or somebody else has reset your password. Text that cannot be opened stays where it is, and a line says so. It does not protect against a program that runs as you.
-- Two copies are kept in turn. If the newest cannot be read, the one before it is offered, and says that it is older.
+- Two copies are kept in turn. If one of them cannot be read, the other one is offered, and says that there was another one, which may have been newer.
 - Of a text longer than 64 KB, mostly only what has changed is written, so typing in a long file does not write all of it every few seconds.
 - If the text of a file cannot be kept, a bar says why and from when the last copy is. **Retry** tries again at once, which otherwise happens by itself after a while. **Save a Copy…** writes the text to a file you choose.
 
-**Recovery on** at the foot of the window says that all this happens. Press it to read where the text is and to turn it off, for all windows. Then nothing more is written. What was kept before stays, and is still offered, until you save or discard it. To clear all of it away, close Xvibecode and delete the folder `recovery`.
+**Recovery on** at the foot of the window says that all this happens. Press it to read where the text is and to turn it off, for all windows. Then nothing more is written. What was kept before stays, and is still offered, until you save or discard it. To clear all of it away, close Xvibecode and delete the folder `recovery`, and `unsaved` beside it if there is one.
 
-Versions before this one kept the text unencrypted in the folder `unsaved` beside it. At the first start such text is encrypted, read again and compared, and then the old copy is removed. An older version does not find what this one has kept, and leaves it alone. So save or discard before you go back to one, or start this one again to get at the text.
+Versions before this one kept the text unencrypted in the folder `unsaved` beside it. At the first start such text is encrypted, read again and compared, and then the old copy is removed. If that does not work, a line says so and names the folder. The text can be read there until it works at a later start, or until you save or discard it. Text that was damaged stays there as well. An older version does not find what this one has kept, and leaves it alone. So save or discard before you go back to one, or start this one again to get at the text.
 
 ## Terminals
 

@@ -15,7 +15,7 @@ use crate::drafts::{self, Drafts};
 use crate::editor::OpenFile;
 use crate::prefs::Prefs;
 use crate::seal;
-use crate::store::{self, Found, Left, System, Windows};
+use crate::store::{self, Found, Left, Plain, System, Windows};
 use crate::theme::{self, Weight, button, icon, icons, press_button, shortened};
 
 /// How many are seen at once. The others are scrolled to.
@@ -88,13 +88,13 @@ impl App {
     pub fn look_for_left(self) {
         let folders = self.prefs.with_untracked(|prefs| prefs.unsaved().zip(prefs.plain_unsaved()));
         let Some((folder, plain)) = folders.filter(|_| seal::IS_THERE) else { return };
-        let shown = disk::shown(&folder);
+        let (shown, plain_shown) = (disk::shown(&folder), disk::shown(&plain));
         let look = move || {
             let system: Arc<dyn System> = Arc::new(Windows);
             let mut found = store::left(&folder, &plain, &system);
             // It was saved, and only this was not done any more. Nobody has to decide about it.
             found.left.retain(|left| {
-                let is_saved = read_itself(&left.path).is_ok_and(|saved| saved == left.text);
+                let is_saved = !left.may_be_older && read_itself(&left.path).is_ok_and(|saved| saved == left.text);
                 !is_saved || left.remove().is_err()
             });
             found
@@ -109,6 +109,15 @@ impl App {
             if let Some(why) = found.why {
                 let what = texts(found.locked);
                 said.push(format!("{what} that was not saved cannot be opened now, and is tried again at the next start. It stays in {shown}. {why}"));
+            }
+            let Plain { damaged, locked, bare, why } = found.plain;
+            if damaged > 0 {
+                let what = texts(damaged);
+                said.push(format!("{what} of an earlier version cannot be read as a whole. It stays in {plain_shown} and is not encrypted."));
+            }
+            if locked + bare > 0 {
+                let (what, why) = (texts(locked + bare), why.unwrap_or_default());
+                said.push(format!("{what} of an earlier version could not be encrypted yet, and can be read in {plain_shown}. It is tried again at the next start. {why}"));
             }
             if !said.is_empty() {
                 self.notice.set(Some(said.join(" ")));
@@ -146,11 +155,15 @@ impl App {
 
     pub fn turn_recovery(self, on: bool) {
         let kept = self.prefs.with_untracked(|prefs| prefs.set_keeps_unsaved_text(on));
+        let is_on = self.drafts.with_untracked(|drafts| {
+            drafts.refuse(!on && kept.is_err());
+            drafts.is_on()
+        });
         if let Err(error) = &kept {
-            let until = if on { "It stays off" } else { "It is off in this window until you close it" };
-            self.notice.set(Some(format!("This could not be written down. {until}. {error}")));
+            let now = if is_on { "on" } else { "off" };
+            self.notice
+                .set(Some(format!("This could not be written down, so it is {now} in this window only. {error}")));
         }
-        self.drafts.with_untracked(|drafts| drafts.refuse(!on && kept.is_err()));
     }
 
     fn unprotected_file(self) -> Option<Rc<OpenFile>> {
@@ -210,10 +223,10 @@ impl App {
                 self.tell_unsaved();
                 self.drafts.with_untracked(|drafts| drafts.take(file.id, file.revision.get_untracked(), left.clone()));
                 self.left.update(|all| all.retain(|other| other.id != left.id));
-                if left.is_older {
+                if left.may_be_older {
                     let since = ago(left.since);
                     self.notice.set(Some(format!(
-                        "The newest copy of {name} cannot be read. This is the one before it, from {since}."
+                        "Another copy of {name} cannot be read, and may have been newer. This one is from {since}."
                     )));
                 }
                 self.show(file.id);
@@ -357,8 +370,8 @@ pub fn view(app: App) -> impl IntoView {
         };
         let name = disk::name(&left.path);
         let place = left.path.parent().map(PathBuf::from).unwrap_or_default();
-        let older = left.is_older.then(|| {
-            let says = Label::new("Older version, as the newest cannot be read");
+        let older = left.may_be_older.then(|| {
+            let says = Label::new("Another copy cannot be read, and may have been newer");
             says.style(move |s| s.apply(shortened()).color(app.colors().warning))
         });
         Stack::horizontal()

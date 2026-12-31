@@ -139,6 +139,7 @@ impl Desk {
     fn texts(&self) -> Vec<String> {
         let found = self.found();
         assert_eq!((found.damaged, found.locked), (0, 0));
+        assert_eq!((found.plain.damaged, found.plain.locked, found.plain.bare), (0, 0, 0));
         found.left.iter().map(|left| String::from(&left.text.text)).collect()
     }
 
@@ -198,7 +199,7 @@ fn every_byte_comes_back_and_none_can_be_read_by_others() {
         let base = contents("the version before\r\n", bom);
         let wanted = Draft { text: contents(text, bom), base: base.clone(), ..draft("notes é.txt", "") };
         assert!(store.write(1, &wanted, ALWAYS).unwrap());
-        for words in ["private", "naïve", "notes", "one\r\ntwo", "😀", "C:\\"] {
+        for words in ["private", "naïve", "notes", "one\r\ntwo", r"C:\private"] {
             assert!(!desk.says(words), "{words}");
         }
         let names = desk.files().into_iter().map(|file| file.display().to_string()).collect::<String>();
@@ -208,7 +209,7 @@ fn every_byte_comes_back_and_none_can_be_read_by_others() {
         let found = desk.found();
         let [one] = &found.left[..] else { panic!("one text") };
         assert_eq!((&one.path, &one.root, &one.text), (&wanted.path, &wanted.root, &wanted.text));
-        assert!(one.is_from(&base) && !one.is_from(&contents("the version before\n", bom)) && !one.is_older);
+        assert!(one.is_from(&base) && !one.is_from(&contents("the version before\n", bom)) && !one.may_be_older);
         assert_eq!(one.text.bytes(), wanted.text.bytes());
         one.remove().unwrap();
         assert_eq!(fs::read_dir(desk.new_ones()).unwrap().count(), 0, "nothing is left of the window");
@@ -348,7 +349,7 @@ fn whenever_it_ends_the_last_text_that_was_written_is_there() {
             assert!(is_good && texts.len() < 2, "{step} {end:?}: {last} was written, and there is {texts:?}");
             // A half one is told of, whatever else there is.
             let is_half = end == End::Half && whole.steps.lock().unwrap()[step] == "replace";
-            assert_eq!(is_half, found.damaged > 0 || found.left.iter().any(|left| left.is_older));
+            assert_eq!(is_half, found.damaged > 0 || found.left.iter().any(|left| left.may_be_older));
         }
     }
 }
@@ -367,7 +368,7 @@ fn whenever_it_ends_what_was_given_up_never_comes_back_as_something_older() {
         assert!(!store.clear());
         drop(store);
         let found = desk.found();
-        assert!(found.damaged + found.locked == 0 && found.left.iter().all(|left| !left.is_older));
+        assert!(found.damaged + found.locked == 0 && found.left.iter().all(|left| !left.may_be_older));
         let texts: Vec<_> = found.left.iter().map(|left| String::from(&left.text.text)).collect();
         assert!(texts.is_empty() || texts == [version(5)], "{step} {end:?}: {texts:?}");
         found.left.iter().for_each(|left| left.remove().unwrap());
@@ -394,14 +395,14 @@ fn changes_that_cannot_be_trusted_are_not_made() {
         fs::write(&second, bytes).unwrap();
         let found = desk.found();
         let left = &found.left[0];
-        assert_eq!((String::from(&left.text.text), left.is_older), (version(3), true), "{index}");
+        assert_eq!((String::from(&left.text.text), left.may_be_older), (version(3), true), "{index}");
     }
     fs::write(&second, &good).unwrap();
     assert_eq!(desk.texts(), [version(4)]);
     // The whole text of the newer place is gone, and what was changed says that there was a newer one.
     fs::remove_file(window.join("1b.whole")).unwrap();
     let found = desk.found();
-    assert_eq!((String::from(&found.left[0].text.text), found.left[0].is_older), (version(3), true));
+    assert_eq!((String::from(&found.left[0].text.text), found.left[0].may_be_older), (version(3), true));
 }
 
 /// Changes are only right for the text that they were made to, even if that has the right number.
@@ -526,7 +527,7 @@ fn an_older_text_is_offered_as_that_and_goes_with_the_newer() {
     fs::write(&newest, &bytes[..bytes.len() - 1]).unwrap();
     for _ in 0..2 {
         let found = desk.found();
-        assert_eq!((String::from(&found.left[0].text.text).as_str(), found.left[0].is_older), ("first", true));
+        assert_eq!((String::from(&found.left[0].text.text).as_str(), found.left[0].may_be_older), ("first", true));
         assert_eq!((found.left.len(), found.damaged), (1, 0));
     }
     desk.found().left[0].remove().unwrap();
@@ -547,7 +548,7 @@ fn one_that_may_be_read_later_does_not_go_with_the_older() {
     let later = [b"xvibecode protected 2\n", &bytes[22..]].concat();
     fs::write(&newest, &later).unwrap();
     let found = desk.found();
-    assert_eq!((String::from(&found.left[0].text.text).as_str(), found.left[0].is_older), ("first", true));
+    assert_eq!((String::from(&found.left[0].text.text).as_str(), found.left[0].may_be_older), ("first", true));
     found.left[0].remove().unwrap();
     drop(found);
     let found = desk.found();
@@ -652,7 +653,7 @@ fn plain_text_from_before_is_protected_and_goes() {
 
     let found = desk.found();
     let texts: Vec<_> = found.left.iter().map(|left| String::from(&left.text.text)).collect();
-    assert_eq!((texts.len(), found.damaged, found.locked), (3, 1, 0), "{texts:?}");
+    assert_eq!((texts.len(), found.plain.damaged, found.damaged), (3, 1, 0), "{texts:?}");
     let first = found.left.iter().find(|left| left.path == wanted.path).unwrap();
     assert_eq!((first.text.bytes(), &first.root), (wanted.text.bytes(), &wanted.root));
     assert!(first.is_from(&wanted.base) && since.duration_since(first.since).unwrap() < Duration::from_secs(1));
@@ -699,18 +700,97 @@ fn plain_text_that_cannot_be_protected_is_offered_as_it_is() {
     let before = fs::read(&file).unwrap();
     system.refuse(&["protect"]);
     let found = desk.found_by(system.clone());
-    assert_eq!(String::from(&found.left[0].text.text), "text");
+    assert_eq!((String::from(&found.left[0].text.text).as_str(), found.plain.bare), ("text", 1));
     assert!(fs::read(&file).unwrap() == before);
     drop(found);
     // It is protected, and the plain one cannot go. Then it goes with the other.
     system.refuse(&["remove"]);
     let found = desk.found_by(system.clone());
-    assert_eq!((found.left.len(), file.exists(), desk.records().len()), (1, true, 1));
+    assert_eq!((found.left.len(), file.exists(), desk.records().len(), found.plain.bare), (1, true, 1, 1));
     assert!(found.left[0].remove().is_err());
     system.refuse(&[]);
     found.left[0].remove().unwrap();
     assert!(!file.exists());
     assert!(desk.files().is_empty());
+}
+
+/// It cannot be read back at first, or not opened. There is one of it all the time, and none after it was given up.
+#[test]
+fn plain_text_that_was_protected_but_not_read_back_is_there_once() {
+    for refused in [&["open"][..], &["open", "remove"]] {
+        let (desk, system) = (Desk::new(), Arc::<Faulty>::default());
+        desk.plain(OLD, "1.draft", &draft("a.txt", "text"));
+        desk.plain(OLD, "2.draft", &draft("b.txt", "other"));
+        // The text before, or after, that was on its way.
+        desk.plain(OLD, ".1.draft.71234-0.saving", &draft("a.txt", "more"));
+        system.refuse(refused);
+        let found = desk.found_by(system.clone());
+        assert_eq!((found.left.len() + found.locked, found.plain.bare), (2, 2), "{refused:?}");
+        system.refuse(&[]);
+        for left in found.left.iter().filter(|left| left.path.ends_with("a.txt")) {
+            left.remove().unwrap();
+        }
+        let is_given_up = !found.left.is_empty();
+        drop(found);
+        let mut texts = desk.texts();
+        texts.sort();
+        assert_eq!(texts, if is_given_up { vec!["other"] } else { vec!["other", "text"] }, "{refused:?}");
+    }
+}
+
+#[test]
+fn an_interrupted_plain_text_that_cannot_be_read_now_stays() {
+    let (desk, system) = (Desk::new(), Arc::<Faulty>::default());
+    let file = desk.plain(OLD, ".1.draft.71234-0.saving", &draft("a.txt", "text"));
+    system.refuse(&["read"]);
+    let found = desk.found_by(system);
+    assert_eq!((found.left.len(), found.plain.locked, file.exists()), (0, 1, true));
+    drop(found);
+    assert_eq!(desk.texts(), ["text"]);
+}
+
+/// Windows says that a file is missing when it means the key of the user.
+#[test]
+fn a_missing_key_is_not_a_missing_text() {
+    struct NoKey;
+    impl System for NoKey {
+        fn open(&self, _: &[u8]) -> io::Result<Vec<u8>> {
+            Err(io::Error::from_raw_os_error(2))
+        }
+    }
+    let desk = Desk::new();
+    let mut store = desk.store(&Arc::default());
+    store.limits = EARLY;
+    (1..=4).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
+    drop(store);
+    let found = desk.found_by(Arc::new(NoKey));
+    assert_eq!((found.left.len(), found.locked, desk.files().len()), (0, 1, 5));
+    drop(found);
+    assert_eq!(desk.texts(), [version(4)]);
+}
+
+/// The bytes of a mark at the beginning of a file, in a text that has none, and a name that is no text.
+#[test]
+fn a_text_or_a_name_that_is_out_of_the_ordinary_comes_back_as_it_was() {
+    use std::os::windows::ffi::OsStringExt;
+    let name = std::ffi::OsString::from_wide(&[0x61, 0xD800, 0x62]);
+    for bom in [false, true] {
+        let desk = Desk::new();
+        let mut store = desk.store(&Arc::default());
+        store.limits = EARLY;
+        let mut text = Rope::from(format!("\u{FEFF}{}", version(1)));
+        let path = Path::new(r"C:\work").join(&name);
+        for edit in 0..4 {
+            text.edit(9..9, "x");
+            let now = Draft { text: Contents { text: text.clone(), bom }, path: path.clone(), ..draft("", "") };
+            assert!(store.write(1, &now, ALWAYS).unwrap(), "{edit}");
+        }
+        assert_eq!(kinds(&desk).len(), 4);
+        drop(store);
+        let found = desk.found();
+        assert!(found.left[0].text == Contents { text, bom } && found.left[0].path == path);
+        assert!(!found.left[0].may_be_older);
+    }
 }
 
 /// Not a test by itself. The one below starts it as a program of its own.
@@ -748,7 +828,7 @@ fn a_program_that_is_ended_at_any_moment_leaves_what_it_said_was_written() {
         child.wait().unwrap();
         let last = lines.filter_map(wrote).last().unwrap_or(first);
         let found = desk.found();
-        assert_eq!((found.left.len(), found.damaged, found.left[0].is_older), (1, 0, false));
+        assert_eq!((found.left.len(), found.damaged, found.left[0].may_be_older), (1, 0, false));
         let text = String::from(&found.left[0].text.text);
         let there: u64 = text.split_once(' ').unwrap().0.parse().unwrap();
         assert!(there == last || there == last + 1, "{last} was written, and {there} is there");

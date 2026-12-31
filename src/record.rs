@@ -5,8 +5,12 @@
 //! the protected part is, and a number made of it. Inside there are numbers, the lowest byte first, and texts with their
 //! length before them.
 
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::io;
-use std::path::PathBuf;
+#[cfg(windows)]
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use floem::views::editor::core::rope::Rope;
@@ -37,14 +41,10 @@ pub fn print<'a>(pieces: impl Iterator<Item = &'a [u8]>) -> Print {
 pub enum Unread {
     /// It is not what was written.
     Damaged,
-    /// It is whole, as far as anybody can tell, and may be opened another time. Until then it is left alone.
+    /// It is there, and may be opened another time. Until then it is left alone.
     NotNow(io::Error),
-}
-
-impl From<io::Error> for Unread {
-    fn from(error: io::Error) -> Self {
-        Self::NotNow(error)
-    }
+    /// There is no such file.
+    Missing,
 }
 
 /// Which file of which window a record is in. One that is found elsewhere is none.
@@ -79,6 +79,19 @@ fn words(to: &mut Vec<u8>, words: &str) {
     to.extend(words.as_bytes());
 }
 
+/// Windows allows names that are no text, and those have to come back as well.
+#[cfg(windows)]
+fn path(to: &mut Vec<u8>, path: &Path) {
+    let units: Vec<u8> = path.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect();
+    number(to, units.len() as u64);
+    to.extend(units);
+}
+
+#[cfg(not(windows))]
+fn path(to: &mut Vec<u8>, path: &Path) {
+    words(to, &path.to_string_lossy());
+}
+
 /// What is left to read.
 struct Rest<'a>(&'a [u8]);
 
@@ -93,9 +106,26 @@ impl<'a> Rest<'a> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
 
+    fn mark(&mut self) -> Option<bool> {
+        [false, true].get(usize::try_from(self.number()?).ok()?).copied()
+    }
+
     fn words(&mut self) -> Option<&'a str> {
         let length = self.number()?;
         str::from_utf8(self.take(length)?).ok()
+    }
+
+    #[cfg(windows)]
+    fn path(&mut self) -> Option<PathBuf> {
+        let length = self.number()?;
+        let (units, rest) = self.take(length)?.as_chunks::<2>();
+        let units: Vec<_> = units.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+        rest.is_empty().then(|| OsString::from_wide(&units).into())
+    }
+
+    #[cfg(not(windows))]
+    fn path(&mut self) -> Option<PathBuf> {
+        self.words().map(PathBuf::from)
     }
 }
 
@@ -113,8 +143,8 @@ impl About {
         for it in [id, slot, self.generation, self.sequence, written, self.base.0, self.base.1] {
             number(to, it);
         }
-        words(to, &self.path.to_string_lossy());
-        words(to, &self.root.to_string_lossy());
+        path(to, &self.path);
+        path(to, &self.root);
     }
 
     fn read(kind: &[u8], from: &mut Rest) -> Option<Self> {
@@ -127,19 +157,20 @@ impl About {
             sequence: from.number()?,
             written: UNIX_EPOCH.checked_add(Duration::from_millis(from.number()?))?,
             base: (from.number()?, from.number()?),
-            path: from.words()?.into(),
-            root: from.words()?.into(),
+            path: from.path()?,
+            root: from.path()?,
         })
     }
 }
 
 /// All of a text, ready to be protected.
 pub fn whole(about: &About, text: &Contents) -> Vec<u8> {
-    let length = text.pieces().map(<[u8]>::len).sum::<usize>();
-    let mut to = Vec::with_capacity(length + 1024);
+    let mut to = Vec::with_capacity(text.text.len() + 1024);
     about.write(INSIDE, &mut to);
-    number(&mut to, length as u64);
-    text.pieces().for_each(|piece| to.extend(piece));
+    // The mark is not part of the text, which can begin with the same bytes.
+    number(&mut to, text.bom.into());
+    number(&mut to, text.text.len() as u64);
+    text.text.iter_chunks(..).for_each(|piece| to.extend(piece.as_bytes()));
     finish(to)
 }
 
@@ -154,8 +185,8 @@ fn finish(mut record: Vec<u8>) -> Vec<u8> {
 pub fn read_whole(record: &[u8], place: &Place) -> Option<(About, Contents)> {
     let mut rest = begin(record)?;
     let about = About::read(INSIDE, &mut rest).filter(|about| about.place == *place)?;
-    let length = rest.number()?;
-    let text = Contents::parse(rest.take(length)?)?;
+    let bom = rest.mark()?;
+    let text = Contents { text: Rope::from(rest.words()?), bom };
     rest.0.is_empty().then_some((about, text))
 }
 
@@ -164,10 +195,9 @@ pub fn is_whole(record: &[u8], about: &About, text: &Contents) -> bool {
     let read = || {
         let mut rest = begin(record)?;
         let found = About::read(INSIDE, &mut rest)?;
-        let length = rest.number()?;
-        let mut is_same = length == rest.0.len() as u64;
-        for piece in text.pieces() {
-            is_same &= rest.take(piece.len() as u64)? == piece;
+        let mut is_same = rest.mark()? == text.bom && rest.number()? == rest.0.len() as u64;
+        for piece in text.text.iter_chunks(..) {
+            is_same &= rest.take(piece.len() as u64)? == piece.as_bytes();
         }
         Some(is_same && rest.0.is_empty() && found.is(about))
     };
