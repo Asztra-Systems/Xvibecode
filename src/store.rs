@@ -206,6 +206,14 @@ impl Text {
     }
 }
 
+/// What could not be removed yet of a text that was given up.
+struct Leaving {
+    id: Id,
+    files: Vec<PathBuf>,
+    /// As in [`Text`]. The text can be unsaved again before they are gone.
+    written: [u64; 2],
+}
+
 /// What this window keeps. It is used by one thread, so nothing in it can overtake anything else.
 pub struct Store {
     all: PathBuf,
@@ -213,8 +221,7 @@ pub struct Store {
     texts: HashMap<Id, Text>,
     /// Counts all that was written here. So whatever a file still has from before, the new one is the newest.
     sequence: u64,
-    /// What could not be removed yet, and of which text it is.
-    leaving: Vec<(Id, Vec<PathBuf>)>,
+    leaving: Vec<Leaving>,
     limits: Limits,
     system: Arc<dyn System>,
 }
@@ -240,9 +247,10 @@ impl Store {
         }
         let Some(place) = &self.place else { return Err(ErrorKind::NotFound.into()) };
         // It has something unsaved again, and what is there gets replaced.
-        self.leaving.retain(|(gone, _)| *gone != id);
+        let before = self.leaving.iter().position(|gone| gone.id == id).map(|at| self.leaving.remove(at).written);
         self.sequence += 1;
         let text = self.texts.entry(id).or_default();
+        text.written = before.unwrap_or(text.written);
         let slot = text.next_slot();
         let base = match text.base {
             Some((version, base)) if version == draft.state.1 => base,
@@ -293,7 +301,8 @@ impl Store {
     /// The text was saved or given up. What cannot be removed now is tried again by [`Self::clear`].
     pub fn forget(&mut self, id: Id) {
         if let (Some(place), Some(text)) = (&self.place, self.texts.remove(&id)) {
-            self.leaving.push((id, place.files(id, usize::from(text.written[1] < text.written[0]))));
+            let (written, files) = (text.written, place.files(id, usize::from(text.written[1] < text.written[0])));
+            self.leaving.push(Leaving { id, files, written });
         }
     }
 
@@ -313,13 +322,13 @@ impl Store {
         if self.leaving.is_empty() {
             return;
         }
-        let (id, mut files) = self.leaving.remove(0);
+        let mut gone = self.leaving.remove(0);
         // In this order. What cannot go keeps what comes after it.
-        while files.first().is_some_and(|file| self.system.remove(file).is_ok()) {
-            files.remove(0);
+        while gone.files.first().is_some_and(|file| self.system.remove(file).is_ok()) {
+            gone.files.remove(0);
         }
-        if !files.is_empty() {
-            self.leaving.push((id, files));
+        if !gone.files.is_empty() {
+            self.leaving.push(gone);
         }
     }
 
@@ -585,7 +594,10 @@ fn read_text(place: &Arc<Place>, id: Id, system: &Arc<dyn System>, found: &mut F
             return place.files(id, 0).iter().for_each(|file| _ = system.remove(file));
         }
         found.damaged += 1;
-        for file in read.damaged {
+        // Changes stay with their whole text. Alone they would be taken for what is left of a removal.
+        let changes = read.damaged.iter().filter(|file| file.extension().is_some_and(|kind| kind == WHOLE));
+        let changes: Vec<_> = changes.map(|file| file.with_extension(PATCH)).collect();
+        for file in read.damaged.into_iter().chain(changes) {
             let mut aside = file.clone().into_os_string();
             aside.push(format!(".{DAMAGED}"));
             let _ = fs::rename(&file, aside);

@@ -401,6 +401,50 @@ fn a_write_that_was_cut_short_does_not_bring_back_the_version_before() {
     }
 }
 
+/// It was saved, and before that could be removed it is unsaved again and saved once more, with nothing written.
+#[test]
+fn what_could_not_be_removed_before_still_goes_in_the_right_order() {
+    for step in 0..2 {
+        let (desk, held) = (Desk::new(), Arc::<Faulty>::default());
+        let mut store = desk.store(&held);
+        (1..=3).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
+        for refused in ["remove", "protect"] {
+            held.refuse(&["remove", refused]);
+            _ = store.write(1, &draft("a.txt", &version(9)), ALWAYS).inspect_err(|_| assert_eq!(refused, "protect"));
+            if refused == "remove" {
+                (4..=6).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
+            }
+            store.forget(1);
+            assert!(!store.clear());
+        }
+        store.system = Faulty::ending_at(step, End::After);
+        store.clear();
+        drop(store);
+        let texts = desk.texts();
+        assert!(texts.is_empty() || texts == [version(6)], "{step}: {}", texts[0]);
+    }
+}
+
+/// Neither whole text can be read. What was changed later is no rest of a removal, and stays beside it.
+#[test]
+fn changes_stay_beside_a_damaged_text() {
+    let desk = Desk::new();
+    let mut store = desk.store(&Arc::default());
+    store.limits = EARLY;
+    (1..=4).for_each(|edit| _ = store.write(1, &draft("a.txt", &version(edit)), ALWAYS).unwrap());
+    drop(store);
+    assert_eq!(kinds(&desk).len(), 4);
+    let wholes: Vec<_> =
+        desk.files().into_iter().filter(|file| file.extension().is_some_and(|kind| kind == WHOLE)).collect();
+    wholes.iter().for_each(|file| fs::write(file, "broken").unwrap());
+    let found = desk.found();
+    assert_eq!((found.left.len(), found.damaged), (0, 1));
+    drop(found);
+    let names = || desk.files().iter().filter(|file| file.extension().is_some_and(|kind| kind == DAMAGED)).count();
+    assert_eq!(names(), 4);
+    assert_eq!((desk.found().damaged, names()), (0, 4));
+}
+
 /// The changes are damaged, are those of another place, or are made to a whole text that is not there any more.
 #[test]
 fn changes_that_cannot_be_trusted_are_not_made() {

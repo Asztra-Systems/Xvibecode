@@ -106,7 +106,7 @@ pub fn view(app: App) -> impl IntoView {
         .on_event_cont(listener::WindowGainedFocus, move |_, _| {
             app.look_again();
             // Another window may have been told.
-            app.drafts.with_untracked(|drafts| drafts.look_whether_on());
+            app.drafts.with_untracked(|drafts| drafts.look_soon_whether_on());
         })
         .on_event_with_config(
             listener::KeyUp,
