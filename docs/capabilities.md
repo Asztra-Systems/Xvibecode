@@ -129,6 +129,21 @@ Checked on December 29, 2026:
 
 The automated tests repeat most of this without a window. They also cover a file that changes during a save, two saves at once, another file with the name a save would use for its draft, a file that disappears, a damaged trust record, and permissions, which stay with a file when it is saved. Those about terminals start real shells. They also cover a folder that is gone, a flood of output, titles and answers that a program asks for, and keys that were pressed in another part of the window.
 
+### Unsaved text
+
+Checked on December 31, 2026 with folders and preferences made for it. The files that were kept were opened with a second program that knows only their format, and compared byte for byte.
+
+- The process was ended 0.3 and 1.5 seconds after an edit. The file was as before, and what came back was the first edit or both, never anything else.
+- Text that the version before had kept unencrypted was encrypted at the first start and came back whole. Nothing readable was left. That version, started again, left the encrypted text alone.
+- The messages that Windows sends at the end of a session: once taken back, once carried out. The last letter was kept.
+- Two folders with a file of the same name, a file with a byte order mark, Windows line endings, accents and no line break at its end.
+- Another program changed the file after the end. Its version stayed on disk, the text that came back was beside it as unsaved, and saving over the other version was refused. The restricted folder stayed so, and nothing was started for it.
+- Undo back to the version on disk and **Discard** removed what was kept. Redo kept it again.
+- A file of 15 MB, with letters typed at its beginning and its end in turn until the process was ended. 50 of 53 came back in the right order, and all else as it was. The last three were typed in the last moments.
+- Keeping text was turned off and stayed off at the next start, was made to fail and tried again with **Retry**, and one of the two copies was damaged, where the other one was offered with a line about it.
+
+The automated tests also stop a write at each of its steps, let Windows refuse to encrypt or to open, fill the disk, and exchange, shorten and change the files.
+
 ### Setup
 
 Checked on December 29, 2026 with setup programs made by `packaging/windows/build.ps1`.
