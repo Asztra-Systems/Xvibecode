@@ -153,16 +153,43 @@ pub enum Shown {
 #[derive(Clone)]
 pub enum Question {
     /// Files that would lose their edits, and shells that would end.
-    Close {
-        closing: Closing,
-        files: Vec<Rc<OpenFile>>,
-        terminals: Vec<Rc<Terminal>>,
-    },
+    Close(Loss),
     /// A shell in a folder that is not trusted.
     Trust(Launch),
     /// Several lines for a shell that would run each of them at once.
     Paste(Rc<Terminal>, String),
     Ask(Ask),
+}
+
+/// What goes when something is closed, as it was when it was asked about. An answer counts for this and for nothing that
+/// came later.
+#[derive(Clone)]
+pub struct Loss {
+    /// Each question has another one, so that what an earlier one began cannot answer this one.
+    request: Id,
+    pub closing: Closing,
+    pub files: Vec<Rc<OpenFile>>,
+    /// Of each file.
+    revisions: Vec<u64>,
+    pub terminals: Vec<Rc<Terminal>>,
+}
+
+impl Loss {
+    fn is_nothing(&self) -> bool {
+        self.files.is_empty() && self.terminals.is_empty()
+    }
+
+    fn has_terminals_of(&self, other: &Self) -> bool {
+        other.terminals.iter().all(|terminal| self.terminals.iter().any(|own| own.id == terminal.id))
+    }
+
+    /// Whether all of the other one was named here, just as it is.
+    fn has_all_of(&self, other: &Self) -> bool {
+        let named =
+            |loss: &Self| loss.files.iter().map(|file| file.id).zip(loss.revisions.iter().copied()).collect::<Vec<_>>();
+        let own = named(self);
+        named(other).iter().all(|file| own.contains(file)) && self.has_terminals_of(other)
+    }
 }
 
 /// A button of a question, and what it does.
@@ -1063,6 +1090,17 @@ impl App {
         if self.is_at_work(closing) {
             return false;
         }
+        let loss = self.loss(closing);
+        if loss.is_nothing() {
+            self.finish_closing(closing);
+            return true;
+        }
+        self.bring_up(Question::Close(loss));
+        false
+    }
+
+    /// What would go with it now.
+    fn loss(self, closing: Closing) -> Loss {
         let is_meant = |tab: &Tab| match closing {
             Closing::Tab(id) => tab.id() == id,
             Closing::Root(id) => tab.root() == id,
@@ -1077,12 +1115,8 @@ impl App {
                 _ => {}
             }
         }
-        if files.is_empty() && terminals.is_empty() {
-            self.finish_closing(closing);
-            return true;
-        }
-        self.bring_up(Question::Close { closing, files, terminals });
-        false
+        let revisions = files.iter().map(|file: &Rc<OpenFile>| file.revision.get_untracked()).collect();
+        Loss { request: next_id(), closing, files, revisions, terminals }
     }
 
     /// Whether something is still being done there, which is not to be cut off. The user is told.
@@ -1118,41 +1152,45 @@ impl App {
 
     /// Close without saving anything, and end what still runs.
     pub fn close_anyway(self) {
-        if let Some(Question::Close { closing, .. }) = self.question.get_untracked() {
+        if let Some(Question::Close(named)) = self.question.get_untracked() {
             self.question.set(None);
-            self.close_after_question(closing);
+            if named.has_all_of(&self.loss(named.closing)) {
+                self.close_after_question(named.closing);
+            } else {
+                self.close(named.closing);
+            }
         }
     }
 
     /// Close once every file is on disk. If one is not, everything stays.
     pub fn save_and_close(self) {
-        let Some(Question::Close { closing, files, .. }) = self.question.get_untracked() else { return };
-        let (left, failed) = (Rc::new(Cell::new(files.len())), Rc::new(Cell::new(None)));
-        // The terminals were part of the question.
-        let is_all_saved = {
-            let files = files.clone();
-            move || files.iter().all(|file| !file.unsaved.get_untracked())
-        };
-        let is_all_saved = Rc::new(is_all_saved);
-        for file in &files {
-            let (id, left, failed, is_all_saved) = (file.id, left.clone(), failed.clone(), is_all_saved.clone());
+        let Some(Question::Close(named)) = self.question.get_untracked() else { return };
+        let (left, failed) = (Rc::new(Cell::new(named.files.len())), Rc::new(Cell::new(None)));
+        let named = Rc::new(named);
+        for file in &named.files {
+            let (id, left, failed, named) = (file.id, left.clone(), failed.clone(), named.clone());
             file.save(move |saved| {
                 if !saved {
                     failed.set(Some(id));
                 }
                 left.set(left.get() - 1);
-                // It may have been cancelled meanwhile.
+                // It may have been cancelled meanwhile, and asked again about something else.
                 let is_asked = self
                     .question
-                    .with_untracked(|now| matches!(now, Some(Question::Close { closing: now, .. }) if *now == closing));
+                    .with_untracked(|now| matches!(now, Some(Question::Close(now)) if now.request == named.request));
                 if left.get() > 0 || !is_asked {
                     return;
                 }
                 self.question.set(None);
-                match failed.get() {
-                    Some(id) => self.show(id),
-                    None if is_all_saved() => self.close_after_question(closing),
-                    None => _ = self.close(closing),
+                if let Some(id) = failed.get() {
+                    return self.show(id);
+                }
+                // Something else may have been typed since. The terminals were part of the question.
+                let now = self.loss(named.closing);
+                if now.files.is_empty() && named.has_terminals_of(&now) {
+                    self.close_after_question(named.closing);
+                } else {
+                    self.close(named.closing);
                 }
             });
         }

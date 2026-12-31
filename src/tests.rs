@@ -25,7 +25,7 @@ use floem::window::Theme;
 use tempfile::TempDir;
 use xvc_core::{GroupKey, Layout, Side, Target};
 
-use crate::app::{App, Closing, Question, Root, Shown};
+use crate::app::{App, Closing, Loss, Question, Root, Shown};
 use crate::disk::{self, Trouble};
 use crate::editor::OpenFile;
 use crate::prefs::Prefs;
@@ -654,6 +654,66 @@ fn the_window_closes_only_after_an_answer() {
     assert_eq!(test.disk("left/app/src/main.rs"), "// left\nfn main() {}\n");
 }
 
+/// Whoever cancels has taken the answer back, also when a save that it began ends later.
+#[test]
+fn an_answer_that_was_taken_back_does_not_close_the_window_later() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    let left = test.file("left/app", "src/main.rs");
+    let right = test.file("right/app", "src/main.rs");
+    test.app.show(left.id);
+    test.settle();
+    test.write("L");
+    assert!(!test.app.close(Closing::Window));
+    test.app.save_and_close();
+    // The save has not come back yet.
+    test.app.cancel_question();
+    right.insert("R");
+    assert!(!test.app.close(Closing::Window));
+    test.settle();
+    assert_eq!(test.disk("left/app/src/main.rs"), "L// left\nfn main() {}\n", "what was asked for is saved");
+    assert!(!test.window.is_window_closed() && test.is_asked(), "this question has no answer yet");
+    assert!(unsaved(&right));
+    assert_eq!(test.disk("right/app/src/main.rs"), "// right\nfn main() {}\n");
+
+    // Its own answer counts, for all that is unsaved by then.
+    test.app.save_and_close();
+    left.insert("M");
+    test.settle();
+    assert!(!test.window.is_window_closed(), "something was typed since");
+    assert!(unsaved(&left) && !unsaved(&right));
+    assert!(!test.app.close(Closing::Window));
+    test.app.save_and_close();
+    test.settle();
+    assert!(test.window.is_window_closed());
+    assert_eq!(test.disk("left/app/src/main.rs"), "ML// left\nfn main() {}\n");
+    assert_eq!(test.disk("right/app/src/main.rs"), "R// right\nfn main() {}\n");
+}
+
+#[test]
+fn only_what_a_question_named_is_discarded() {
+    let mut test = Test::new();
+    test.expect_an_editor_to_go();
+    let left = test.file("left/app", "src/main.rs");
+    let right = test.file("right/app", "src/main.rs");
+    test.app.show(left.id);
+    test.settle();
+    test.write("L");
+    for file in [&right, &left] {
+        assert!(!test.app.close(Closing::Window));
+        file.insert("n");
+        test.app.close_anyway();
+        test.settle();
+        assert!(!test.window.is_window_closed() && test.is_asked(), "it is asked about that as well");
+        test.app.cancel_question();
+    }
+    assert!(!test.app.close(Closing::Window));
+    test.app.close_anyway();
+    test.settle();
+    assert!(test.window.is_window_closed());
+    assert_eq!(test.disk("left/app/src/main.rs"), "// left\nfn main() {}\n");
+}
+
 #[test]
 fn a_window_stays_open_for_files_that_move_behind_its_question() {
     let mut test = Test::new();
@@ -1195,7 +1255,9 @@ fn ending_a_shell_is_asked_about() {
     test.settle();
     test.write("x");
     test.app.close(Closing::Root(root.id));
-    let Some(Question::Close { files, terminals, .. }) = test.app.question.get_untracked() else { panic!("not asked") };
+    let Some(Question::Close(Loss { files, terminals, .. })) = test.app.question.get_untracked() else {
+        panic!("not asked")
+    };
     assert_eq!((files.len(), terminals.len()), (1, 1));
     test.app.save_and_close();
     test.expect_an_editor_to_go();

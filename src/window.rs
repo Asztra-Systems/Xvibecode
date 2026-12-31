@@ -13,7 +13,7 @@ use floem::text::FontWeight;
 use floem::view::AnyView;
 use xvc_core::{Dock, Face, GroupKey, Mark, Side, TabHost, Target, drop_mark, grip, held_label, held_tab, work_area};
 
-use crate::app::{App, Ask, Choice, Closing, Id, Launch, Question, Shown, Tab as Open};
+use crate::app::{App, Ask, Choice, Closing, Id, Launch, Loss, Question, Shown, Tab as Open};
 use crate::disk::{self, Kind, Trouble};
 use crate::drag::{self, Aim, Held, To};
 use crate::editor::{self, OpenFile};
@@ -584,7 +584,7 @@ fn question(app: App) -> impl IntoView {
         // Someone who types on for a terminal must not have given trust with that.
         let is_careful = matches!(question, Question::Trust(_) | Question::Ask(Ask { is_careful: true, .. }));
         let (what, details, buttons) = match question {
-            Question::Close { closing, files, terminals } => about_closing(app, closing, &files, &terminals),
+            Question::Close(loss) => about_closing(app, &loss),
             Question::Trust(launch) => {
                 let what = format!("Trust {} to open a terminal?", disk::name(&launch.root.path));
                 let Launch { root, folder, shell, .. } = &launch;
@@ -651,12 +651,8 @@ fn question(app: App) -> impl IntoView {
 }
 
 /// Save, discard or cancel, and what still runs in the terminals.
-fn about_closing(
-    app: App,
-    closing: Closing,
-    files: &[Rc<OpenFile>],
-    terminals: &[Rc<Terminal>],
-) -> (String, String, Vec<Button>) {
+fn about_closing(app: App, loss: &Loss) -> (String, String, Vec<Button>) {
+    let (closing, files, terminals) = (loss.closing, &loss.files[..], &loss.terminals[..]);
     let running = match terminals {
         [] => String::new(),
         [terminal] => terminal.title.get_untracked(),

@@ -113,6 +113,12 @@ impl OpenFile {
         self.document.get_untracked()
     }
 
+    /// An edit at the start that nobody typed.
+    #[cfg(test)]
+    pub fn insert(&self, text: &str) {
+        self.document().edit_single(Selection::caret(0, CursorAffinity::Backward), text, EditType::InsertChars);
+    }
+
     pub fn text(&self) -> Rope {
         self.document().text()
     }
