@@ -16,7 +16,7 @@ use crate::editor::OpenFile;
 use crate::prefs::Prefs;
 use crate::seal;
 use crate::store::{self, Found, Left, System, Windows};
-use crate::theme::{self, Weight, button, icon, icons, quiet_button, shortened};
+use crate::theme::{self, Weight, button, icon, icons, press_button, shortened};
 
 /// How many are seen at once. The others are scrolled to.
 const SEEN: f64 = 4.0;
@@ -284,8 +284,18 @@ pub fn status(app: App) -> impl IntoView {
         let is_failing = app.protection.with(|protection| protection.trouble.is_some());
         s.apply_if(is_failing, |s| s.color(app.colors().warning))
     });
-    quiet_button(app, sign, || "Recovery of unsaved text", move || app.ask_about_recovery())
-        .style(|s| s.apply_if(!seal::IS_THERE, |s| s.hide()))
+    let button = press_button()
+        .children(sign)
+        .on_click(move |_| {
+            app.return_keyboard();
+            app.ask_about_recovery();
+        })
+        .style(move |s| {
+            let s = s.height(20.0).padding_horiz(6.0).items_center().border_radius(5.0);
+            s.hover(|s| s.background(app.colors().hover)).apply(theme::focus_ring())
+        });
+    theme::tip(button, || "What is kept of unsaved text")
+        .style(|s| s.flex_shrink(0.0).apply_if(!seal::IS_THERE, |s| s.hide()))
 }
 
 /// Unsaved text that cannot be kept, for as long as that is so.
