@@ -175,6 +175,53 @@ fn an_edit_behind_a_save_is_kept_as_one_of_the_saved_version() {
     assert_eq!((text(&file).as_str(), trouble(&file)), ("ba// left\nfn main() {}\n", None));
 }
 
+/// Closing saves, somebody changes their mind and types on, closes again and throws that away or is ended.
+#[test]
+fn an_edit_during_a_save_that_closes_is_kept_until_that_is_decided() {
+    for is_ended in [true, false] {
+        let mut test = Test::new();
+        let file = test.file("left/app", "src/main.rs");
+        test.write("a");
+        test.keep();
+        assert!(!test.app.close(Closing::Window));
+        test.app.save_and_close();
+        // The save is on its way, and what it was for is taken back.
+        test.app.cancel_question();
+        file.insert("b");
+        test.settle();
+        assert!(!test.window.is_window_closed() && unsaved(&file));
+        assert_eq!(test.disk("left/app/src/main.rs"), "a// left\nfn main() {}\n");
+        test.keep();
+        assert!(!test.app.close(Closing::Window), "it is asked about again");
+        if is_ended {
+            let mut test = test.crash();
+            assert_eq!(text(&test.open_left("left/app")), "ba// left\nfn main() {}\n");
+        } else {
+            test.app.close_anyway();
+            test.settle();
+            assert_eq!(fs::read_dir(test.path("prefs/recovery")).unwrap().count(), 0);
+            assert_eq!(test.disk("left/app/src/main.rs"), "a// left\nfn main() {}\n");
+        }
+    }
+}
+
+/// A tab that moves is still the same file, with one text that is written down.
+#[test]
+fn a_file_in_a_split_is_kept_once_and_with_what_came_later() {
+    let mut test = two_unsaved();
+    let [left, right] = &test.app.open_files()[..] else { panic!("two files") };
+    let (left, right) = (left.clone(), right.clone());
+    test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
+    test.settle();
+    left.insert("more ");
+    right.insert("too ");
+    test.keep();
+    assert_eq!(test.kept(), 2);
+    let expected = [text(&left), text(&right)];
+    let mut test = test.crash();
+    assert_eq!(["left/app", "right/app"].map(|folder| text(&test.open_left(folder))), expected);
+}
+
 #[test]
 fn text_goes_along_with_a_file_that_is_renamed() {
     let mut test = Test::new();
