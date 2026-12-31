@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use floem::prelude::*;
 use floem::reactive::{ExtSendTrigger, register_ext_trigger};
-use floem::views::editor::core::xi_rope::Rope;
+use floem::views::editor::core::rope::Rope;
 use ignore::{DirEntry, WalkBuilder, WalkState};
 use memchr::{memchr, memchr2_iter};
 

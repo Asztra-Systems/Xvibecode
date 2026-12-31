@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
-use floem::views::editor::core::xi_rope::Rope;
+use floem::views::editor::core::rope::Rope;
 use xvc_base::{Expected, WriteError, replace_file};
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";

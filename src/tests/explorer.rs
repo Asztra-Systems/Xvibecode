@@ -280,7 +280,6 @@ fn what_is_cut_moves_once_and_what_is_copied_stays() {
 #[test]
 fn several_are_chosen_with_the_keys_and_go_together() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
         fs::write(test.path("left/app/src").join(name), name).unwrap();
     }

@@ -10,7 +10,6 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Point as Place};
 use floem::Clipboard;
 use floem::ViewId;
-use floem::diagnostics::DiagnosticKind;
 use floem::event::{Event, WindowEvent};
 use floem::headless::HeadlessHarness;
 use floem::kurbo::{Point, Rect, Vec2};
@@ -155,12 +154,6 @@ impl Test {
 
     fn notice(&self) -> String {
         self.app.notice.get_untracked().unwrap_or_default()
-    }
-
-    /// As its view goes, an editor of Floem's ends its signals before the effects
-    /// that read them. A debug build remarks on it.
-    fn expect_an_editor_to_go(&mut self) {
-        self.window.expect_diagnostic_at(DiagnosticKind::DisposedReader, "text_editor.rs", 126);
     }
 
     /// A small shell in this folder, which gets trusted for it.
@@ -403,7 +396,6 @@ fn an_edit_made_during_a_save_stays_unsaved() {
 #[test]
 fn what_is_undone_during_a_save_is_not_lost_with_its_tab() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let file = test.file("left/app", "src/main.rs");
     test.write("a");
     file.save(|_| ());
@@ -592,7 +584,6 @@ fn a_file_that_is_gone_keeps_its_text_here() {
 #[test]
 fn closing_a_folder_asks_about_its_unsaved_files() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let left = test.file("left/app", "src/main.rs");
     test.write("L");
     let right = test.file("right/app", "src/main.rs");
@@ -636,7 +627,6 @@ fn closing_a_folder_asks_about_its_unsaved_files() {
 #[test]
 fn the_window_closes_only_after_an_answer() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     test.file("left/app", "src/main.rs");
     test.write("L");
     let close = |test: &mut Test| {
@@ -659,7 +649,6 @@ fn the_window_closes_only_after_an_answer() {
 #[test]
 fn an_answer_that_was_taken_back_does_not_close_the_window_later() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let left = test.file("left/app", "src/main.rs");
     let right = test.file("right/app", "src/main.rs");
     test.app.show(left.id);
@@ -694,7 +683,6 @@ fn an_answer_that_was_taken_back_does_not_close_the_window_later() {
 #[test]
 fn only_what_a_question_named_is_discarded() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let left = test.file("left/app", "src/main.rs");
     let right = test.file("right/app", "src/main.rs");
     test.app.show(left.id);
@@ -718,7 +706,6 @@ fn only_what_a_question_named_is_discarded() {
 #[test]
 fn a_window_stays_open_for_files_that_move_behind_its_question() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     test.file("left/app", "src/main.rs");
     test.write("L");
     test.choose("right/app", "src/main.rs");
@@ -977,7 +964,6 @@ fn the_view_stays_put_when_another_version_comes_in() {
 #[test]
 fn a_press_beside_the_question_keeps_the_keyboard_there() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     test.file("left/app", "src/main.rs");
     test.write("L");
     test.control("w");
@@ -992,7 +978,6 @@ fn a_press_beside_the_question_keeps_the_keyboard_there() {
 #[test]
 fn the_keyboard_goes_to_the_tree_and_back() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let file = test.file("left/app", "src/main.rs");
     test.control("b");
     test.write("x");
@@ -1261,7 +1246,6 @@ fn ending_a_shell_is_asked_about() {
     };
     assert_eq!((files.len(), terminals.len()), (1, 1));
     test.app.save_and_close();
-    test.expect_an_editor_to_go();
     test.settle();
     assert_eq!(test.disk("left/app/src/main.rs"), "x// left\nfn main() {}\n");
     assert_eq!((test.roots(), test.app.terminals().len(), test.is_asked()), (vec!["right/app".into()], 0, false));
@@ -1568,17 +1552,14 @@ fn a_grip_moves_with_the_arrow_keys_and_a_press_leaves_the_keyboard_alone() {
         assert!(text(&right).starts_with('x'), "{name}: the file has the keyboard");
         test.control("z");
 
-        // From the explorer the Tab key gets to it backwards, as it writes in the file that comes
-        // next. The one above the bottom is between two files.
-        if tab == below.id {
-            grip.owning_id().request_focus()
-        } else {
-            test.app.tree.focus()
-        }
+        // The one beside the explorer comes next after it. The others come after the files, where the
+        // Tab key writes, so it gets to them backwards.
+        let keys = if tab == left.id { Modifiers::default() } else { Modifiers::SHIFT };
+        test.app.tree.focus();
         test.settle();
         for _ in 0..40 {
             if !test.window.is_focused(grip) {
-                test.window.key_press(Key::Named(NamedKey::Tab), Code::Tab, Modifiers::SHIFT);
+                test.window.key_press(Key::Named(NamedKey::Tab), Code::Tab, keys);
                 test.settle();
             }
         }
@@ -1593,7 +1574,6 @@ fn a_grip_moves_with_the_arrow_keys_and_a_press_leaves_the_keyboard_alone() {
 #[test]
 fn what_comes_up_while_something_is_held_keeps_the_keyboard() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
     test.app.move_tab(right.id, Target::Beside(test.group(left.id), Side::Right));
     test.settle();
@@ -1759,7 +1739,6 @@ fn a_tab_that_is_held_can_be_let_go_of_without_moving() {
 #[test]
 fn a_tab_that_can_be_held_no_longer_is_let_go_of() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
     let side = test.side(right.id, Side::Right);
     test.pull(left.id, side);
@@ -1786,7 +1765,6 @@ fn a_tab_that_can_be_held_no_longer_is_let_go_of() {
 #[test]
 fn a_press_that_shakes_is_no_drag() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     let (left, right) = (test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs"));
     let name = test.name_of(left.id);
     test.window.pointer_down(name.x, name.y);
@@ -1903,7 +1881,6 @@ fn only_the_terminal_in_use_hears_the_keyboard() {
 #[test]
 fn a_workspace_opens_again_where_it_was_and_starts_nothing() {
     let mut test = Test::new();
-    test.expect_an_editor_to_go();
     fs::write(test.path("right/app/gone.txt"), "soon\n").unwrap();
     let left = test.file("left/app", "src/main.rs");
     let right = test.file("right/app", "src/main.rs");

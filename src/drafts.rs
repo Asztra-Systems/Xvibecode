@@ -563,7 +563,7 @@ mod session {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use floem::views::editor::core::xi_rope::Rope;
+    use floem::views::editor::core::rope::Rope;
     use tempfile::TempDir;
 
     use super::*;

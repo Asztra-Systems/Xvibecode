@@ -832,7 +832,7 @@ pub fn view(app: App) -> impl IntoView {
     let in_window = move |at: Point| id.visual_rect_no_clip().origin() + at.to_vec2();
     let list = list
         .on_event(listener::KeyDown, move |_, pressed| {
-            // Some keys are offered to every view when nobody wanted them.
+            // A name that is being typed in it gets its own keys.
             let is_ours = tree.has_keyboard.get_untracked() && key(app, &rows.get_untracked(), &pressed.event);
             if is_ours { EventPropagation::Stop } else { EventPropagation::Continue }
         })
@@ -931,7 +931,7 @@ pub fn view(app: App) -> impl IntoView {
 /// Where a name is typed. Enter gives it, and so does going on with something else.
 fn naming_view(app: App, naming: Rc<Naming>) -> impl IntoView {
     let (kind, text) = (naming.kind, naming.text);
-    let input = TextInput::new(text);
+    let input = TextInput::new_rw(text);
     let view = input.view_id();
     let (typed, pressed_in, left) = (naming.clone(), naming.clone(), naming.clone());
     Effect::new(move |before: Option<String>| {

@@ -93,7 +93,6 @@ fn unsaved_text_comes_back_as_unsaved_text_and_nothing_else_happens() {
 #[test]
 fn what_is_saved_undone_or_given_up_is_not_kept() {
     let mut test = two_unsaved();
-    test.expect_an_editor_to_go();
     let left = test.app.open_files()[0].clone();
     left.save(|_| ());
     test.settle();

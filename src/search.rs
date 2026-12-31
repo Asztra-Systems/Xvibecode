@@ -303,7 +303,7 @@ fn select_all(input: ViewId) {
 
 fn panel(app: App) -> impl IntoView {
     let search = app.search;
-    let input = TextInput::new(search.query).placeholder("Search in all folders");
+    let input = TextInput::new_rw(search.query).placeholder("Search in all folders");
     let view = input.view_id();
     search.input.set(Some(view));
     Effect::new(move |before: Option<String>| {

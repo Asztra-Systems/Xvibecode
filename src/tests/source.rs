@@ -158,7 +158,6 @@ fn a_commit_in_one_repository_leaves_the_other_as_it_is() {
 fn git_starts_only_with_trust_and_ends_with_it() {
     let mut test = Test::with_repositories();
     // The message is an editor as well.
-    test.expect_an_editor_to_go();
     test.open(&["left/app", "right/app"]);
     test.app.source.open(test.app, None);
     test.app.refresh_all();
@@ -257,7 +256,6 @@ fn each_version_of_a_file_is_told_apart() {
 #[test]
 fn one_diff_takes_the_place_of_another_unless_it_is_kept() {
     let mut test = Test::repositories();
-    test.expect_an_editor_to_go();
     for name in ["a", "b", "c"] {
         test.save(&format!("left/app/{name}"), "1\n");
         test.save(&format!("right/app/{name}"), "1\n");
@@ -399,7 +397,6 @@ fn a_folder_can_go_while_git_looks_at_it() {
         test.save(&format!("left/app/f{at}"), "x");
     }
     let (left, root) = (test.repo("left/app"), test.root("left/app"));
-    test.expect_an_editor_to_go();
     test.diff("left/app", "src/main.rs", Between::Unstaged);
     for _ in 0..5 {
         test.app.refresh(&left);
@@ -483,7 +480,6 @@ fn a_new_branch_is_pushed_only_after_a_question() {
 #[test]
 fn the_list_is_used_with_the_keys() {
     let mut test = Test::repositories();
-    test.expect_an_editor_to_go();
     for name in ["a", "b", "c"] {
         test.save(&format!("left/app/{name}"), "1\n");
     }
@@ -519,7 +515,6 @@ fn the_list_is_used_with_the_keys() {
 #[test]
 fn a_window_stays_open_while_git_works() {
     let mut test = Test::repositories();
-    test.expect_an_editor_to_go();
     let hook = test.path("left/app/.git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(&hook, "#!/bin/sh\nsleep 2\n").unwrap();
@@ -558,7 +553,6 @@ fn a_window_stays_open_while_git_works() {
 #[test]
 fn a_folder_stays_open_for_git_that_begins_behind_its_question() {
     let mut test = Test::repositories();
-    test.expect_an_editor_to_go();
     let hook = test.path("left/app/.git/hooks/pre-commit");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
     fs::write(&hook, "#!/bin/sh\nsleep 2\n").unwrap();

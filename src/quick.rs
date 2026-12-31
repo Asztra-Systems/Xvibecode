@@ -329,7 +329,7 @@ pub fn view(app: App) -> impl IntoView {
 
 fn panel(app: App) -> impl IntoView {
     let quick = app.quick;
-    let input = TextInput::new(quick.query).placeholder("Go to a file");
+    let input = TextInput::new_rw(quick.query).placeholder("Go to a file");
     let view = input.view_id();
     Effect::new(move |before: Option<()>| {
         quick.query.track();

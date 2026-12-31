@@ -4,7 +4,7 @@ use std::rc::{Rc, Weak};
 
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::prelude::*;
-use floem::views::editor::core::xi_rope::Rope;
+use floem::views::editor::core::rope::Rope;
 
 use crate::app::{App, background};
 use crate::editor::OpenFile;
@@ -154,7 +154,7 @@ pub fn view(app: App, file: &Rc<OpenFile>) -> impl IntoView + use<> {
 
 fn bar(app: App, file: Rc<OpenFile>) -> impl IntoView {
     let id = file.id;
-    let input = TextInput::new(file.find.query).placeholder("Find");
+    let input = TextInput::new_rw(file.find.query).placeholder("Find");
     let view = input.view_id();
     file.find.input.set(Some(view));
     let on = || file.clone();
