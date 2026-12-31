@@ -1,0 +1,199 @@
+//! One record of unsaved text as a file: everything about it is protected, and nothing of it is believed before it was
+//! looked at.
+//!
+//! Outside there is only what tells a file that was damaged from one that Windows does not open for this user: how long
+//! the protected part is, and a number made of it. Inside there are numbers, the lowest byte first, and texts with their
+//! length before them.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::app::Id;
+use crate::disk::Contents;
+
+const OUTSIDE: &[u8] = b"xvibecode protected ";
+const FORMAT: &[u8] = b"1\n";
+const INSIDE: &[u8] = b"xvibecode record 1\n";
+
+/// Tells one text from another: a number made of its bytes, and how many there are. It finds accidents. That nobody
+/// changed a record on purpose is what the protection sees to.
+pub type Print = (u64, u64);
+
+pub fn print<'a>(pieces: impl Iterator<Item = &'a [u8]>) -> Print {
+    pieces.fold((0xcbf2_9ce4_8422_2325, 0), |(print, length), piece| {
+        let print = piece.iter().fold(print, |print, byte| (print ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
+        (print, length + piece.len() as u64)
+    })
+}
+
+/// Why there is no text to be had from a record.
+#[derive(Debug)]
+pub enum Unread {
+    /// It is not what was written.
+    Damaged,
+    /// It is whole, as far as anybody can tell, and may be opened another time. Until then it is left alone.
+    NotNow(io::Error),
+}
+
+impl From<io::Error> for Unread {
+    fn from(error: io::Error) -> Self {
+        Self::NotNow(error)
+    }
+}
+
+/// Which file of which window a record is in. One that is found elsewhere is none.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub window: String,
+    pub id: Id,
+    pub slot: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct About {
+    pub place: Place,
+    /// Counts the whole texts in this place.
+    pub generation: u64,
+    /// Counts what was written down of this text. The highest is the newest.
+    pub sequence: u64,
+    pub written: SystemTime,
+    /// The file that the text is of, and the opened folder that it belongs to.
+    pub path: PathBuf,
+    pub root: PathBuf,
+    /// The version on disk that it was made from.
+    pub base: Print,
+}
+
+fn number(to: &mut Vec<u8>, number: u64) {
+    to.extend(number.to_le_bytes());
+}
+
+fn words(to: &mut Vec<u8>, words: &str) {
+    number(to, words.len() as u64);
+    to.extend(words.as_bytes());
+}
+
+/// What is left to read.
+struct Rest<'a>(&'a [u8]);
+
+impl<'a> Rest<'a> {
+    fn take(&mut self, length: u64) -> Option<&'a [u8]> {
+        let (taken, rest) = self.0.split_at_checked(usize::try_from(length).ok()?)?;
+        self.0 = rest;
+        Some(taken)
+    }
+
+    fn number(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    fn words(&mut self) -> Option<&'a str> {
+        let length = self.number()?;
+        str::from_utf8(self.take(length)?).ok()
+    }
+}
+
+impl About {
+    fn write(&self, to: &mut Vec<u8>) {
+        to.extend(INSIDE);
+        words(to, &self.place.window);
+        let written = self.written.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let (id, slot) = (self.place.id, self.place.slot as u64);
+        for it in [id, slot, self.generation, self.sequence, written, self.base.0, self.base.1] {
+            number(to, it);
+        }
+        words(to, &self.path.to_string_lossy());
+        words(to, &self.root.to_string_lossy());
+    }
+
+    fn read(from: &mut Rest) -> Option<Self> {
+        (from.take(INSIDE.len() as u64)? == INSIDE).then_some(())?;
+        let window = from.words()?.to_owned();
+        let place = Place { window, id: from.number()?, slot: from.number()?.try_into().ok()? };
+        Some(Self {
+            place,
+            generation: from.number()?,
+            sequence: from.number()?,
+            written: UNIX_EPOCH.checked_add(Duration::from_millis(from.number()?))?,
+            base: (from.number()?, from.number()?),
+            path: from.words()?.into(),
+            root: from.words()?.into(),
+        })
+    }
+}
+
+/// All of a text, ready to be protected.
+pub fn whole(about: &About, text: &Contents) -> Vec<u8> {
+    let length = text.pieces().map(<[u8]>::len).sum::<usize>();
+    let mut to = Vec::with_capacity(length + 1024);
+    about.write(&mut to);
+    number(&mut to, length as u64);
+    text.pieces().for_each(|piece| to.extend(piece));
+    finish(to)
+}
+
+/// The check comes last, and is about everything before it.
+fn finish(mut record: Vec<u8>) -> Vec<u8> {
+    let (check, _) = print(std::iter::once(&record[..]));
+    number(&mut record, check);
+    record
+}
+
+/// Nothing if it is not exactly what was written for this place.
+pub fn read_whole(record: &[u8], place: &Place) -> Option<(About, Contents)> {
+    let mut rest = begin(record)?;
+    let about = About::read(&mut rest).filter(|about| about.place == *place)?;
+    let length = rest.number()?;
+    let text = Contents::parse(rest.take(length)?)?;
+    rest.0.is_empty().then_some((about, text))
+}
+
+/// Whether the record is this text.
+pub fn is_whole(record: &[u8], about: &About, text: &Contents) -> bool {
+    let read = || {
+        let mut rest = begin(record)?;
+        let found = About::read(&mut rest)?;
+        let length = rest.number()?;
+        let mut is_same = length == rest.0.len() as u64;
+        for piece in text.pieces() {
+            is_same &= rest.take(piece.len() as u64)? == piece;
+        }
+        // The time is kept in thousandths of a second.
+        Some(is_same && rest.0.is_empty() && About { written: about.written, ..found } == *about)
+    };
+    read().unwrap_or(false)
+}
+
+fn begin(record: &[u8]) -> Option<Rest<'_>> {
+    let (record, check) = record.split_at_checked(record.len().checked_sub(8)?)?;
+    (print(std::iter::once(record)).0.to_le_bytes() == *check).then_some(Rest(record))
+}
+
+/// What comes before the protected part in its file.
+pub fn head(sealed: &[u8]) -> Vec<u8> {
+    let (check, length) = print(std::iter::once(sealed));
+    let mut head = [OUTSIDE, FORMAT].concat();
+    number(&mut head, length);
+    number(&mut head, check);
+    head
+}
+
+/// The protected part of a file, if that is whole.
+pub fn unwrap(file: &[u8]) -> Result<&[u8], Unread> {
+    let rest = file.strip_prefix(OUTSIDE).ok_or(Unread::Damaged)?;
+    let Some(rest) = rest.strip_prefix(FORMAT) else {
+        // A later version of the program may have written it, if it goes on like that.
+        let is_later = rest
+            .iter()
+            .take(8)
+            .position(|byte| *byte == b'\n')
+            .is_some_and(|end| end > 0 && rest[..end].iter().all(u8::is_ascii_digit));
+        let why = || io::Error::other("A later version of Xvibecode wrote it.");
+        return Err(if is_later { Unread::NotNow(why()) } else { Unread::Damaged });
+    };
+    let mut rest = Rest(rest);
+    let mut read = || Some((rest.number()?, rest.number()?));
+    let (length, check) = read().ok_or(Unread::Damaged)?;
+    if print(std::iter::once(rest.0)) == (check, length) { Ok(rest.0) } else { Err(Unread::Damaged) }
+}

@@ -51,6 +51,7 @@ pub fn view(app: App) -> impl IntoView {
             panes,
             arrange::jobs_view(app),
             recovery::view(app),
+            recovery::trouble_bar(app),
             notice_bar(app),
             frame::status(app),
         ))
@@ -102,7 +103,11 @@ pub fn view(app: App) -> impl IntoView {
                 cx.prevent_default();
             }
         })
-        .on_event_cont(listener::WindowGainedFocus, move |_, _| app.look_again())
+        .on_event_cont(listener::WindowGainedFocus, move |_, _| {
+            app.look_again();
+            // Another window may have been told.
+            app.drafts.with_untracked(|drafts| drafts.look_whether_on());
+        })
         .on_event_with_config(
             listener::KeyUp,
             EventCallbackConfig { phases: Phases::CAPTURE_AND_TARGET },

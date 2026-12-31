@@ -178,9 +178,15 @@ The next start lists what was not saved:
 
 If you do none of it, the text is offered again the next time. What another window still has open is not listed.
 
-The text is in `%LOCALAPPDATA%\Xvibecode\unsaved`, for your user, as plain text with the path of its file, and is not encrypted. So text from a private file or a removable drive is there too while it is unsaved. It is removed when you save, undo everything or discard, and does not expire otherwise. If it cannot be written, a line says so.
+The text is in `%LOCALAPPDATA%\Xvibecode\recovery`. Windows encrypts it for your account, together with the path of its file, and the names of the files there say nothing. Text from a private file or a removable drive is there too while it is unsaved. It is removed when you save, undo everything or discard, and does not expire otherwise.
 
-To turn this off, put a file `unsaved.txt` with the one word `off` into `%LOCALAPPDATA%\Xvibecode` and start Xvibecode again. What was kept before is still offered. To clear it away, close Xvibecode and delete the folder `unsaved`.
+- The encryption depends on your Windows account. Another account cannot open the text, and neither can you after Windows was installed anew or somebody else has reset your password. Text that cannot be opened stays where it is, and a line says so. It does not protect against a program that runs as you.
+- Two copies are written in turn. If the newest cannot be read, the one before it is offered, and says that it is older.
+- If the text of a file cannot be kept, a bar says why and from when the last copy is. **Retry** tries again at once, which otherwise happens by itself after a while. **Save a Copy…** writes the text to a file you choose.
+
+**Recovery on** at the foot of the window says that all this happens. Press it to read where the text is and to turn it off, for all windows. Then nothing more is written. What was kept before stays, and is still offered, until you save or discard it. To clear all of it away, close Xvibecode and delete the folder `recovery`.
+
+Versions before this one kept the text unencrypted in the folder `unsaved` beside it. At the first start such text is encrypted, read again and compared, and then the old copy is removed. An older version does not find what this one has kept, and leaves it alone. So save or discard before you go back to one, or start this one again to get at the text.
 
 ## Terminals
 

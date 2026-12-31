@@ -1,7 +1,9 @@
 //! What is unsaved when the program ends without asking, and how it comes back.
 
+use std::collections::HashSet;
+
 use super::*;
-use crate::drafts::Left;
+use crate::store::Left;
 
 const SOON: Duration = Duration::from_secs(20);
 
@@ -35,8 +37,13 @@ impl Test {
     /// How many texts are written down.
     fn kept(&self) -> usize {
         let below = |path: PathBuf| fs::read_dir(path).into_iter().flatten().map(|entry| entry.unwrap().path());
-        let files = below(self.path("prefs/unsaved")).flat_map(below);
-        files.filter(|path| path.extension().is_some_and(|ending| ending == "draft")).count()
+        let files = below(self.path("prefs/recovery")).flat_map(below);
+        // Each has two files, which are written in turn.
+        let texts = files.filter(|path| path.extension().is_some_and(|ending| ending == "whole"));
+        texts
+            .map(|path| (path.with_file_name(""), disk::name(&path).replace(['a', 'b'], "")))
+            .collect::<HashSet<_>>()
+            .len()
     }
 }
 
@@ -111,7 +118,7 @@ fn what_is_saved_undone_or_given_up_is_not_kept() {
     test.app.close_anyway();
     test.settle();
     assert!(test.window.is_window_closed());
-    assert_eq!(fs::read_dir(test.path("prefs/unsaved")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(test.path("prefs/recovery")).unwrap().count(), 0);
     let mut test = test.restart();
     test.app.look_for_left();
     test.settle();
@@ -226,19 +233,95 @@ fn who_keeps_unsaved_text_out_of_the_folder_has_none_there() {
     test.file("left/app", "src/main.rs");
     test.write("a");
     test.keep();
-    assert!(!test.path("prefs/unsaved").exists());
+    assert!(!test.path("prefs/recovery").exists());
+}
+
+/// Press what the question offers.
+fn answer(test: &mut Test, label: &str) {
+    let Some(Question::Ask(asked)) = test.app.question.get_untracked() else { panic!("not asked") };
+    let choice = asked.choices.into_iter().find(|(own, ..)| own == label).expect("it is offered");
+    test.app.cancel_question();
+    choice.2();
+    test.settle();
+}
+
+#[test]
+fn recovery_can_be_turned_off_and_what_there_is_stays() {
+    let mut test = two_unsaved();
+    test.app.ask_about_recovery();
+    test.settle();
+    // The careful answer has the keyboard.
+    test.key(Key::Named(NamedKey::Enter), Modifiers::default());
+    assert!(test.app.protection.get_untracked().is_on && !test.is_asked());
+    test.app.ask_about_recovery();
+    answer(&mut test, "Turn Off");
+    assert!(!test.app.protection.get_untracked().is_on);
+    test.write("not kept ");
+    test.keep();
+    let mut test = test.crash();
+    assert!(!test.app.protection.get_untracked().is_on, "it is remembered");
+    let file = test.open_left("right/app");
+    assert_eq!(text(&file), "R// right\nfn main() {}\n", "as it was when it was turned off");
+    test.app.ask_about_recovery();
+    answer(&mut test, "Turn On");
+    test.write("kept ");
+    test.keep();
+    let mut test = test.crash();
+    assert_eq!(text(&test.open_left("right/app")), "kept R// right\nfn main() {}\n");
+}
+
+#[test]
+fn text_that_was_saved_all_the_same_is_not_offered() {
+    let test = two_unsaved();
+    test.app.drafts.with_untracked(|drafts| drafts.leave());
+    // It was saved in the last moment, and only the copy did not go any more.
+    fs::write(test.path("left/app/src/main.rs"), "L✓// left\nfn main() {}\n").unwrap();
+    let test = test.crash();
+    assert_eq!((test.app.left.with_untracked(Vec::len), test.kept()), (1, 1));
+    assert!(test.notice().is_empty());
+}
+
+#[test]
+fn plain_text_of_the_version_before_comes_back_and_is_protected() {
+    let mut test = Test::new();
+    let path = disk::resolve_folder(&test.path("left/app")).unwrap();
+    let about = format!(
+        "path {}\nroot {}\nbase 0 0\n\nold text\r\n",
+        path.join("src").join("main.rs").display(),
+        path.display()
+    );
+    let (check, _) = crate::record::print(std::iter::once(about.as_bytes()));
+    let folder = test.path("prefs/unsaved/1798709986859-7-3");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("lock"), "").unwrap();
+    fs::write(folder.join("2.draft"), format!("xvibecode unsaved 1\ncheck {check:016x}\n{about}")).unwrap();
+    test.app.look_for_left();
+    test.settle();
+    assert_eq!((test.kept(), folder.exists()), (1, false));
+    let file = test.open_left("left/app");
+    // It is not known to be from what is on the disk.
+    assert_eq!((text(&file).as_str(), trouble(&file)), ("old text\r\n", Some(Trouble::Changed)));
+    test.keep();
+    assert_eq!(test.kept(), 1);
 }
 
 #[test]
 fn a_folder_that_cannot_be_written_to_is_told_of() {
     let mut test = Test::new();
     fs::create_dir_all(test.path("prefs")).unwrap();
-    fs::write(test.path("prefs/unsaved"), "in the way").unwrap();
+    fs::write(test.path("prefs/recovery"), "in the way").unwrap();
     test.file("left/app", "src/main.rs");
     test.write("a");
     assert!(!test.app.drafts.with_untracked(|drafts| drafts.write_now(SOON)));
     test.settle();
-    assert!(test.notice().contains("Save it yourself"), "{}", test.notice());
+    let file = test.app.open_files()[0].clone();
+    let trouble = |test: &Test| test.app.protection.get_untracked().trouble.map(|trouble| trouble.files);
+    assert_eq!(trouble(&test), Some(vec![file.id]));
+    fs::remove_file(test.path("prefs/recovery")).unwrap();
+    test.app.drafts.with_untracked(|drafts| drafts.try_again());
+    test.keep();
+    test.settle();
+    assert_eq!((trouble(&test), test.kept()), (None, 1));
 }
 
 #[test]

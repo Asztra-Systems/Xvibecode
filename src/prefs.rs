@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use floem::window::Theme;
-use xvc_base::{Expected, fence, replace_file};
+use xvc_base::{Expected, fence, patiently, replace_file};
 
 use crate::theme::{ACCENTS, Accent};
 
@@ -66,15 +66,26 @@ impl Prefs {
         self.replace("shell.txt", &format!("{name}\n"))
     }
 
-    /// Where unsaved text is kept.
-    pub fn drafts(&self) -> Option<PathBuf> {
+    /// Where unsaved text is kept, protected for this user.
+    pub fn unsaved(&self) -> Option<PathBuf> {
+        Some(self.folder.as_ref()?.join("recovery"))
+    }
+
+    /// Where the versions before kept it as plain text. They look nowhere else, and would throw away what they do not
+    /// know, so it is another folder now.
+    pub fn plain_unsaved(&self) -> Option<PathBuf> {
         Some(self.folder.as_ref()?.join("unsaved"))
     }
 
-    /// Whether it is kept. Only this user can say no, with a file that says `off`.
+    /// Whether it is kept. It is, unless this user has said no.
     pub fn keeps_unsaved_text(&self) -> bool {
-        let said = self.folder().ok().and_then(|folder| fs::read_to_string(folder.join("unsaved.txt")).ok());
-        said.is_none_or(|said| said.trim() != "off")
+        let file = self.folder().map(|folder| folder.join("unsaved.txt"));
+        let said = file.and_then(|file| patiently(|| fs::read_to_string(&file)));
+        said.map_or(true, |said| said.trim() != "off")
+    }
+
+    pub fn set_keeps_unsaved_text(&self, keeps: bool) -> io::Result<()> {
+        self.replace("unsaved.txt", if keeps { "on\n" } else { "off\n" })
     }
 
     /// Together with the accent, since a theme alone means that there was only one
@@ -242,6 +253,20 @@ mod tests {
             assert_eq!(prefs.workspace(), None, "{damaged:?}");
         }
         assert_eq!(prefs.trust(Path::new("/c")), None, "to be open is not to be trusted");
+    }
+
+    #[test]
+    fn unsaved_text_is_kept_until_somebody_says_no() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::in_folder(folder.path().join("prefs"));
+        assert!(prefs.keeps_unsaved_text());
+        for keeps in [false, true, false] {
+            prefs.set_keeps_unsaved_text(keeps).unwrap();
+            assert_eq!(prefs.keeps_unsaved_text(), keeps);
+        }
+        // As people were told to write it by hand.
+        fs::write(folder.path().join("prefs/unsaved.txt"), "off").unwrap();
+        assert!(!prefs.keeps_unsaved_text());
     }
 
     #[test]

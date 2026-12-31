@@ -15,7 +15,7 @@ use crate::app::{App, Tab};
 use crate::theme::{
     self, ACCENTS, Accent, icon, icon_button, icons, press_button, quiet_button, row_button, semibold, shortened,
 };
-use crate::{diff, disk, source};
+use crate::{diff, disk, recovery, source};
 
 pub fn title_bar(app: App) -> impl IntoView {
     let is_dark = move || app.theme.get() == floem::window::Theme::Dark;
@@ -146,6 +146,7 @@ pub fn status(app: App) -> impl IntoView {
             Empty::new().style(|s| s.flex_grow(1.0)),
             source::status(app),
             Label::new(format),
+            recovery::status(app),
             Label::new(concat!("Xvibecode ", env!("CARGO_PKG_VERSION"))),
         ))
         .style(move |s| {

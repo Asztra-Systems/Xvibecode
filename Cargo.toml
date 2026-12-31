@@ -45,9 +45,11 @@ base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 # Copies a file without ever replacing another, leaves the current folder out of the
-# search for a library, lets Ctrl+C work in every shell, and shows a file in File Explorer
-# and an address in the browser. The standard library can do none of it.
+# search for a library, lets Ctrl+C work in every shell, shows a file in File Explorer and
+# an address in the browser, and protects unsaved text for this user. The standard library
+# can do none of it.
 windows-sys = { version = "0.61", features = [
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Console",

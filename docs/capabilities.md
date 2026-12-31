@@ -255,6 +255,8 @@ The first search over files that were made a moment before took about 25 s with 
 - Reloading a version with different line endings starts a new undo history.
 - A file with several hard links is separated from the others when it is saved. While it is being saved, its new text is in a second file with the permissions of the folder.
 - Unsaved text that comes back at the next start has no undo history, and the last seconds of typing can be missing: up to about one after a pause, and five or a little more while typing without one. A real sign-out and a real shutdown were not tried, only the messages that Windows sends for them.
+- Unsaved text is encrypted by Windows for the account it was written with. After Windows was installed anew or somebody else has reset the password it cannot be opened any more. That was not tried with a real second account, only with tests in which Windows refuses to open it. On other systems no unsaved text is kept.
+- An older version of Xvibecode does not see unsaved text that this one has kept.
 - If the computer stops during a save, a file with a name like `.name.1234-0.saving` can stay behind. The original is intact, and later saves leave that file alone.
 
 **Search**

@@ -19,11 +19,14 @@ mod git;
 mod keys;
 mod prefs;
 mod quick;
+mod record;
 mod recovery;
 mod repos;
 mod screen;
+mod seal;
 mod search;
 mod source;
+mod store;
 mod terminal;
 #[cfg(test)]
 mod tests;

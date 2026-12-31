@@ -24,17 +24,18 @@ use xvc_core::{Dock, Layout, Move, Rules, Side, Target, set_palette};
 use crate::arrange::Job;
 use crate::diff::Diff;
 use crate::disk::{self, Trouble};
-use crate::drafts::{Drafts, Left};
+use crate::drafts::Drafts;
 use crate::drag::{Drag, Visitors};
 use crate::editor::OpenFile;
 use crate::explorer::Tree;
 use crate::frame::Menu;
 use crate::prefs::{Prefs, Workspace};
 use crate::quick::Quick;
-use crate::recovery;
+use crate::recovery::{self, Protection};
 use crate::repos::Repos;
 use crate::search::Search;
 use crate::source::Source;
+use crate::store::Left;
 use crate::terminal::{Shell, State, Terminal, shells};
 use crate::theme::{self, Accent, Colors, Weight};
 use crate::watch::Watch;
@@ -256,6 +257,7 @@ pub struct App {
     pub notice: RwSignal<Option<String>>,
     /// Keeps what is unsaved, for the case that the program ends without asking.
     pub drafts: RwSignal<Rc<Drafts>>,
+    pub protection: RwSignal<Protection>,
     /// Unsaved text of windows that ended so, which nobody has decided about yet.
     pub left: RwSignal<Vec<Arc<Left>>>,
     /// What is being done to files right now.
@@ -289,12 +291,14 @@ impl App {
         let theme = prefs.theme().or(window.theme()).unwrap_or(Theme::Light);
         let (tabs, dock) = (RwSignal::new(Vec::<Tab>::new()), Dock::new(scope, RULES));
         let is_file = move |id| tabs.with(|tabs| tabs.iter().any(|tab| tab.id() == id && matches!(tab, Tab::File(_))));
-        let failed = ExtSendTrigger::new();
+        let changed = ExtSendTrigger::new();
+        let drafts = recovery::drafts_of(&prefs, changed);
         let app = Self {
             window,
             scope,
             accent: RwSignal::new(prefs.accent()),
-            drafts: RwSignal::new(recovery::drafts_of(&prefs, failed)),
+            protection: RwSignal::new(Protection::of(&drafts)),
+            drafts: RwSignal::new(drafts),
             left: RwSignal::new(Vec::new()),
             prefs: RwSignal::new(prefs),
             theme: RwSignal::new(theme),
@@ -325,7 +329,7 @@ impl App {
         };
         app.show_colors(theme, app.accent.get_untracked());
         app.follow_workspace();
-        app.follow_unsaved(failed);
+        app.follow_unsaved(changed);
         app.follow_trust();
         app
     }
