@@ -32,7 +32,7 @@ VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey FileDescription "${NAME} Setup"
 VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey CompanyName "Asztra Systems"
-VIAddVersionKey LegalCopyright "Apache License 2.0"
+VIAddVersionKey LegalCopyright "Copyright 2026 Danny Phung"
 
 !define MUI_ICON "..\..\assets\brand\xvibecode.ico"
 !define MUI_UNICON "..\..\assets\brand\xvibecode.ico"
