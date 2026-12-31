@@ -12,7 +12,7 @@ The line below everything says whether the file you are in is **Saved**, **Unsav
 
 The setup program for Windows 11 x64 installs Xvibecode for your user, without administrator rights, in `%LOCALAPPDATA%\Programs\Xvibecode`. **Xvibecode** is then in the Start menu and under **Installed apps**. Nothing else on the computer changes: no file types, no `PATH`, nothing that starts with Windows and nothing that looks for updates.
 
-To upgrade, run a newer setup program. To remove it, use **Installed apps**. If Xvibecode is open, both ask you to save your work and close it, and wait. Your settings and the last workspace stay in `%LOCALAPPDATA%\Xvibecode` either way. Delete that folder to begin anew.
+To upgrade, run a newer setup program. To remove it, use **Installed apps**. If Xvibecode is open, both ask you to save your work and close it, and wait. Your settings, the last workspace and [text that was not saved](#when-xvibecode-ends-without-asking) stay in `%LOCALAPPDATA%\Xvibecode` either way. Delete that folder to begin anew.
 
 [Git for Windows](https://git-scm.com/downloads/win) is needed for [Source Control](#use-git) only. Everything else works without it.
 
@@ -166,6 +166,22 @@ The explorer and the open files follow at once what others do in the open folder
 
 Closing a tab, a folder or the window with unsaved changes asks whether to **Save**, **Discard** or **Cancel**. If a file cannot be saved, everything stays open.
 
+### When Xvibecode ends without asking
+
+You may sign out or shut down with unsaved text, or something may end Xvibecode. Windows does not wait for a question then. So unsaved text is also kept outside of your folders, once you stop typing for a moment, at least every five seconds while you go on, and when Windows says that the session ends. This does not save the file, which stays as it is until you save it.
+
+The next start lists what was not saved:
+
+- **Open** shows it as unsaved text of its file, in its folder. That folder is as trusted or restricted as you left it, and nothing is run. Saving is up to you, as always. If the file was changed since, or is gone, that is treated [as above](#when-another-program-changes-something): saving leaves the other version alone, and you can reload it or save a copy.
+- **Save a Copy…** writes the text to a file you choose, and leaves it in the list.
+- **Discard** asks once more, and then throws the text away.
+
+If you do none of it, the text is offered again the next time. What another window still has open is not listed.
+
+The text is in `%LOCALAPPDATA%\Xvibecode\unsaved`, for your user, as plain text with the path of its file, and is not encrypted. So text from a private file or a removable drive is there too while it is unsaved. It is removed when you save, undo everything or discard, and does not expire otherwise. If it cannot be written, a line says so.
+
+To turn this off, put a file `unsaved.txt` with the one word `off` into `%LOCALAPPDATA%\Xvibecode` and start Xvibecode again. What was kept before is still offered. To clear it away, close Xvibecode and delete the folder `unsaved`.
+
 ## Terminals
 
 Right-click a folder and choose **Open Terminal Here**. On a file, that is the folder it is in. **Ctrl+Shift+`** or the plus above a terminal starts one in the folder you are working in, and asks which one if that is unclear. The arrow beside the plus lists the folders and the shells that are installed. The shell you choose there is used from then on. A new terminal takes `PATH` from the settings of Windows. It finds what you have just installed, and not what was added to `PATH` only in the shell that Xvibecode was started from.
@@ -213,7 +229,7 @@ When no folder is open, **Reopen last workspace** brings back the folders, files
 
 No shell starts with that. Where there was a terminal, a tab says that it is not running. **Start** or **Enter** starts a new shell in the same folder, once the folder is trusted. Whether it is trusted is looked up again each time.
 
-What is not there any more is left out, and a line says what. The record has the paths of folders and files and how the window was divided. It has no text, no commands and no output, so unsaved text is not in it. It is a file for your user in `%LOCALAPPDATA%\Xvibecode`, written a second after a change and when the window closes. With several windows, the last one that wrote it counts.
+What is not there any more is left out, and a line says what. The record has the paths of folders and files and how the window was divided. It has no text, no commands and no output, so unsaved text is not in it. That is [kept elsewhere](#when-xvibecode-ends-without-asking). It is a file for your user in `%LOCALAPPDATA%\Xvibecode`, written a second after a change and when the window closes. With several windows, the last one that wrote it counts.
 
 ## Theme
 

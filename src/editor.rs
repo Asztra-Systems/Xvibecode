@@ -25,6 +25,7 @@ use xvc_core::{blink_with_keyboard, end_undo_step, undo_by_place};
 
 use crate::app::{App, Id, Place, background, next_id};
 use crate::disk::{self, Contents, Trouble};
+use crate::drafts::Draft;
 use crate::find::Find;
 use crate::theme;
 
@@ -126,6 +127,35 @@ impl OpenFile {
     /// All of it as it would be written.
     pub fn contents(&self) -> Contents {
         Contents { text: self.text(), bom: self.disk.borrow().bom }
+    }
+
+    /// What has to be kept of it while it is unsaved.
+    pub fn draft(&self, root: PathBuf) -> Draft {
+        let state = (self.revision.get_untracked(), self.version.get());
+        Draft { path: self.path.get_untracked(), root, text: self.contents(), base: self.known(), state }
+    }
+
+    /// Put in text that an earlier window left. `found` is what is on disk, and whether the text was made from that. If
+    /// not, the file is as when another program has changed it: saving leaves it alone.
+    pub fn restore(self: &Rc<Self>, text: &Contents, found: Result<(bool, Contents), Trouble>) {
+        let (disk, trouble) = match found {
+            Ok((true, disk)) => (disk, None),
+            Ok((false, _)) => (Contents::unknown(text.bom), Some(Trouble::Changed)),
+            Err(trouble) => (Contents::unknown(text.bom), Some(trouble)),
+        };
+        // A document of its own, as an edit would give all of it the line endings of the other.
+        let document = self.scope.enter(|| Rc::new(TextDocument::new(self.scope, text.text.clone())));
+        self.document.set(document.clone());
+        self.follow_edits();
+        if let Some(editor) = self.editor() {
+            self.select(0, 0);
+            editor.update_doc(document, None);
+        }
+        self.disk.replace(disk);
+        self.version.set(self.version.get() + 1);
+        self.trouble.set(trouble);
+        self.revision.update(|revision| *revision += 1);
+        self.compare();
     }
 
     pub fn editor(&self) -> Option<Editor> {

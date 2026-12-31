@@ -20,7 +20,7 @@ use crate::editor::{self, OpenFile};
 use crate::frame::Menu;
 use crate::terminal::{State, Terminal};
 use crate::theme::{self, Weight, button, icon, icon_button, icons, row_button, semibold, shortened};
-use crate::{arrange, diff, explorer, find, frame, keys, quick, screen, search, source};
+use crate::{arrange, diff, explorer, find, frame, keys, quick, recovery, screen, search, source};
 
 /// How wide the explorer is at first, at least and at most.
 const EXPLORER: (f64, f64, f64) = (228.0, 180.0, 420.0);
@@ -46,7 +46,14 @@ pub fn view(app: App) -> impl IntoView {
         .children((sidebar, grip, work_area(app)))
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0).padding_horiz(theme::GAP));
     let whole = Stack::vertical()
-        .children((frame::title_bar(app), panes, arrange::jobs_view(app), notice_bar(app), frame::status(app)))
+        .children((
+            frame::title_bar(app),
+            panes,
+            arrange::jobs_view(app),
+            recovery::view(app),
+            notice_bar(app),
+            frame::status(app),
+        ))
         .children((
             held_tab(app).style(|s| s.z_index(4)),
             dragged(app),

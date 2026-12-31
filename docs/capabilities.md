@@ -6,6 +6,7 @@ An early version runs on Windows 11 x64. The [functionality guide](functionality
 | --- | --- | --- |
 | Several folders in one window, with trust for each | Yes | Automated tests and the real window |
 | Text editing, find in file and saving | Yes | Automated tests and the real window |
+| Unsaved text that comes back after Xvibecode ended without asking | Yes | Automated tests, and the real window with a process that was ended and the messages Windows sends at the end of a session. No real sign-out or shutdown |
 | Six accents, each in light and dark | Yes | Automated tests and the real window |
 | Icons by the type of a file, in the explorer and on tabs | Yes | Automated tests and the real window |
 | The mark in the title bar, the taskbar and the program file | Yes | The real window and Windows Explorer |
@@ -253,6 +254,7 @@ The first search over files that were made a moment before took about 25 s with 
 - Files from another program open in the work area only if they are in an open folder.
 - Reloading a version with different line endings starts a new undo history.
 - A file with several hard links is separated from the others when it is saved. While it is being saved, its new text is in a second file with the permissions of the folder.
+- Unsaved text that comes back at the next start has no undo history, and the last seconds of typing can be missing: up to about one after a pause, and five or a little more while typing without one. A real sign-out and a real shutdown were not tried, only the messages that Windows sends for them.
 - If the computer stops during a save, a file with a name like `.name.1234-0.saving` can stay behind. The original is intact, and later saves leave that file alone.
 
 **Search**
@@ -298,8 +300,8 @@ The first search over files that were made a moment before took about 25 s with 
 - All groups are in one window. A tab cannot be dragged out of it or into another one.
 - A file has one tab. The same file cannot be shown twice.
 - Groups keep at least 180 × 120, less if the window is too small for that. The grip between two files or terminals above each other can only be dragged: the **Tab** key writes in both, so it does not get there.
-- Only the last workspace is remembered. Unsaved text, the size of the window, the cursor and scroll positions are not part of it.
-- If the driver resets while Xvibecode runs, the window can end, and what is not saved is lost. This was not tried.
+- Only the last workspace is remembered. The size of the window, the cursor and scroll positions are not part of it.
+- If the driver resets while Xvibecode runs, the window can end. What was not saved is then offered at the next start. This was not tried.
 - The window is drawn with OpenGL. If your driver shows something wrong, set the variable `WGPU_BACKEND` to `vulkan` before you start Xvibecode. It then takes about 200 MB more.
 - Pointing at the maximize button does not offer the Windows 11 snap layouts, and a right click on the title bar opens no menu. Dragging to the top and **Windows+Left** do work.
 - **Tab** visits the buttons from top to bottom, so the buttons that close tabs come before the names of the tabs.

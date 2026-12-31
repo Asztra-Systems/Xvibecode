@@ -35,6 +35,7 @@ use crate::window;
 
 mod explorer;
 mod finding;
+mod recovery;
 mod source;
 mod watch;
 

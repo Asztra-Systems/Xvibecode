@@ -59,9 +59,20 @@ pub fn same_text(one: &Rope, other: &Rope) -> bool {
 
 impl Contents {
     /// What is in the file, piece by piece.
-    fn pieces(&self) -> impl Iterator<Item = &[u8]> {
+    pub fn pieces(&self) -> impl Iterator<Item = &[u8]> {
         let mark: &[u8] = if self.bom { BOM } else { &[] };
         std::iter::once(mark).chain(self.text.iter_chunks(..).map(str::as_bytes))
+    }
+
+    /// Nothing if it is not UTF-8.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        let body = bytes.strip_prefix(BOM);
+        Some(Self { text: Rope::from(str::from_utf8(body.unwrap_or(bytes)).ok()?), bom: body.is_some() })
+    }
+
+    /// Of no file that can be opened here, so it is never what is on disk.
+    pub fn unknown(bom: bool) -> Self {
+        Self { text: Rope::from("\0"), bom }
     }
 
     pub fn bytes(&self) -> Vec<u8> {
@@ -137,19 +148,16 @@ pub fn load(path: &Path) -> Result<Contents, Trouble> {
         return refuse("It is larger than 16 MB.");
     }
     let bytes = fs::read(path)?;
-    let bom = bytes.starts_with(BOM);
-    let body = if bom { &bytes[BOM.len()..] } else { &bytes[..] };
-    if body.contains(&0) {
+    if bytes.contains(&0) {
         return refuse("It is a binary file, or text in an encoding other than UTF-8.");
     }
-    let Ok(text) = str::from_utf8(body) else {
-        return refuse("It is not UTF-8 text.");
-    };
     // The editor turns these into another line ending as it loads them.
-    if text.bytes().zip(text.bytes().skip(1).chain([0])).any(|pair| pair.0 == b'\r' && pair.1 != b'\n') {
-        return refuse("It has carriage returns without line feeds, which the editor would change.");
+    let is_lone = bytes.iter().zip(bytes.iter().skip(1).chain(&[0])).any(|pair| *pair.0 == b'\r' && *pair.1 != b'\n');
+    match Contents::parse(&bytes) {
+        None => refuse("It is not UTF-8 text."),
+        Some(_) if is_lone => refuse("It has carriage returns without line feeds, which the editor would change."),
+        Some(contents) => Ok(contents),
     }
-    Ok(Contents { text: Rope::from(text), bom })
 }
 
 /// Replace a file that still is as `expected`.

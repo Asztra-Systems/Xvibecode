@@ -66,6 +66,17 @@ impl Prefs {
         self.replace("shell.txt", &format!("{name}\n"))
     }
 
+    /// Where unsaved text is kept.
+    pub fn drafts(&self) -> Option<PathBuf> {
+        Some(self.folder.as_ref()?.join("unsaved"))
+    }
+
+    /// Whether it is kept. Only this user can say no, with a file that says `off`.
+    pub fn keeps_unsaved_text(&self) -> bool {
+        let said = self.folder().ok().and_then(|folder| fs::read_to_string(folder.join("unsaved.txt")).ok());
+        said.is_none_or(|said| said.trim() != "off")
+    }
+
     /// Together with the accent, since a theme alone means that there was only one
     /// to choose from. See [`Self::accent`].
     pub fn set_theme(&self, theme: Theme, accent: &Accent) -> io::Result<()> {

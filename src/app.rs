@@ -7,11 +7,13 @@ use std::io;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use floem::ViewId;
 use floem::kurbo::{Point, Size};
 use floem::prelude::*;
+use floem::reactive::ExtSendTrigger;
 use floem::settle::PendingWork;
 use floem::window::Theme;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
@@ -22,12 +24,14 @@ use xvc_core::{Dock, Layout, Move, Rules, Side, Target, set_palette};
 use crate::arrange::Job;
 use crate::diff::Diff;
 use crate::disk::{self, Trouble};
+use crate::drafts::{Drafts, Left};
 use crate::drag::{Drag, Visitors};
 use crate::editor::OpenFile;
 use crate::explorer::Tree;
 use crate::frame::Menu;
 use crate::prefs::{Prefs, Workspace};
 use crate::quick::Quick;
+use crate::recovery;
 use crate::repos::Repos;
 use crate::search::Search;
 use crate::source::Source;
@@ -192,6 +196,9 @@ impl Loss {
     }
 }
 
+/// Told how a copy went.
+pub type OnWritten = Box<dyn FnOnce(Result<(), Trouble>)>;
+
 /// A button of a question, and what it does.
 pub type Choice = (String, Weight, Rc<dyn Fn()>);
 
@@ -225,7 +232,7 @@ impl HasDisplayHandle for Owner<'_> {
 pub struct App {
     window: Window,
     pub scope: Scope,
-    prefs: RwSignal<Prefs>,
+    pub prefs: RwSignal<Prefs>,
     pub theme: RwSignal<Theme>,
     pub accent: RwSignal<&'static Accent>,
     pub roots: RwSignal<Vec<Rc<Root>>>,
@@ -247,6 +254,10 @@ pub struct App {
     /// What was looked for last.
     pub wanted: RwSignal<String>,
     pub notice: RwSignal<Option<String>>,
+    /// Keeps what is unsaved, for the case that the program ends without asking.
+    pub drafts: RwSignal<Rc<Drafts>>,
+    /// Unsaved text of windows that ended so, which nobody has decided about yet.
+    pub left: RwSignal<Vec<Arc<Left>>>,
     /// What is being done to files right now.
     pub jobs: RwSignal<Vec<Rc<Job>>>,
     pub watch: RwSignal<Option<Rc<Watch>>>,
@@ -278,10 +289,13 @@ impl App {
         let theme = prefs.theme().or(window.theme()).unwrap_or(Theme::Light);
         let (tabs, dock) = (RwSignal::new(Vec::<Tab>::new()), Dock::new(scope, RULES));
         let is_file = move |id| tabs.with(|tabs| tabs.iter().any(|tab| tab.id() == id && matches!(tab, Tab::File(_))));
+        let failed = ExtSendTrigger::new();
         let app = Self {
             window,
             scope,
             accent: RwSignal::new(prefs.accent()),
+            drafts: RwSignal::new(recovery::drafts_of(&prefs, failed)),
+            left: RwSignal::new(Vec::new()),
             prefs: RwSignal::new(prefs),
             theme: RwSignal::new(theme),
             roots: RwSignal::new(Vec::new()),
@@ -311,6 +325,7 @@ impl App {
         };
         app.show_colors(theme, app.accent.get_untracked());
         app.follow_workspace();
+        app.follow_unsaved(failed);
         app.follow_trust();
         app
     }
@@ -348,6 +363,11 @@ impl App {
 
     pub fn window_size(self) -> Size {
         self.window.root_view().map(|view| view.visual_rect().size()).unwrap_or_default()
+    }
+
+    #[cfg(windows)]
+    pub fn with_window_handle(self, act: impl FnOnce(Self, WindowHandle)) {
+        self.window.with_window_handle(|window| act(self, window));
     }
 
     /// Show one of the system's dialogs in front of this window, which waits for
@@ -440,7 +460,7 @@ impl App {
         background(self.scope, move || find_roots(&prefs, paths), move |found| self.add_roots(found));
     }
 
-    fn add_roots(self, found: Vec<Found>) {
+    pub fn add_roots(self, found: Vec<Found>) {
         for folder in found {
             match folder {
                 Ok((path, trust)) => self.add_root(path, trust),
@@ -635,7 +655,13 @@ impl App {
     }
 
     pub fn save_copy(self, file: &Rc<OpenFile>) {
-        let (file, path) = (file.clone(), PathBuf::from(disk::shown(&file.path.get_untracked())));
+        let copied = file.clone();
+        self.save_as(&file.path.get_untracked(), move |target, then| copied.save_copy(target, then));
+    }
+
+    /// Ask where a copy of this file goes, and have it written there.
+    pub fn save_as(self, path: &Path, write: impl FnOnce(PathBuf, OnWritten) + 'static) {
+        let path = PathBuf::from(disk::shown(path));
         let part = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
         let extension = path.extension().map(|_| format!(".{}", part(path.extension()))).unwrap_or_default();
         let dialog = FileDialog::new()
@@ -645,13 +671,14 @@ impl App {
             .set_file_name(format!("{} copy{extension}", part(path.file_stem())));
         self.ask_system(dialog, FileDialog::save_file, move |target| {
             let path = target.clone();
-            file.save_copy(target, move |result| match result {
+            let written = move |result| match result {
                 Ok(()) => {
                     self.notice.set(Some(format!("Saved a copy as {}.", disk::shown(&path))));
                     self.look_again();
                 }
                 Err(trouble) => self.report(&path, "was not written", &trouble),
-            });
+            };
+            write(target, Box::new(written));
         });
     }
 
@@ -1217,6 +1244,8 @@ impl App {
             }
             Closing::Window => {
                 self.write_workspace();
+                // All of it was saved or given up.
+                self.drafts.with_untracked(|drafts| drafts.end());
                 self.window.close();
             }
         }
@@ -1251,7 +1280,7 @@ impl App {
 type Found = Result<(PathBuf, Option<bool>), String>;
 
 /// The folders as they are known here, each with what was decided about it.
-fn find_roots(prefs: &Prefs, paths: Vec<PathBuf>) -> Vec<Found> {
+pub fn find_roots(prefs: &Prefs, paths: Vec<PathBuf>) -> Vec<Found> {
     let resolve = |path: PathBuf| {
         let path = disk::resolve_folder(&path)?;
         let trust = prefs.trust(&path);

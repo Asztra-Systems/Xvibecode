@@ -7,6 +7,7 @@ mod arrange;
 mod clip;
 mod diff;
 mod disk;
+mod drafts;
 mod drag;
 mod editor;
 mod explorer;
@@ -18,6 +19,7 @@ mod git;
 mod keys;
 mod prefs;
 mod quick;
+mod recovery;
 mod repos;
 mod screen;
 mod search;
@@ -61,6 +63,9 @@ fn main() {
     xvc_core::run(begun, config, move |window| {
         let app = app::App::new(window, prefs);
         app.start_watching();
+        app.look_for_left();
+        #[cfg(windows)]
+        app.watch_session();
         if !folders.is_empty() {
             app.open_folders(folders);
         }
