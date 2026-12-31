@@ -95,6 +95,12 @@ try {
             else { '    It comes without a text of its license, which asks for none beside a program.' }
         }
     }
+    # The two texts that lie here are each of one version, which the first line names.
+    foreach ($file in Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter 'LICENSE-*.txt') {
+        if ((Get-Content -LiteralPath $file.FullName -TotalCount 1) -notmatch '^From (\S+) (\S+), ' -or $names -notcontains "$($Matches[1]) v$($Matches[2])") {
+            throw "$($file.Name) is not about a crate and version in the program. Compare it with what is there now, then change its first line."
+        }
+    }
     if ($unknown) { throw "These crates come without a text of their license. Find it, then add them to the list in build.ps1: $($unknown -join '; ')" }
     $line = '-' * 80
     $notices = @(

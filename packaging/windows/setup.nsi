@@ -62,6 +62,8 @@ Function .onInit
     ${If} ${FileExists} "$INSTDIR\LICENSE"
     ${OrIf} ${FileExists} "$INSTDIR\uninstall.exe"
     ${OrIf} ${FileExists} "$INSTDIR\THIRD-PARTY-NOTICES.md"
+    ${OrIf} ${FileExists} "$INSTDIR\NOTICE"
+    ${OrIf} ${FileExists} "$INSTDIR\licenses\*.*"
       MessageBox MB_OK|MB_ICONSTOP "There is something else in$\r$\n$INSTDIR$\r$\n$\r$\nChoose another folder for ${NAME}." /SD IDOK
       Abort
     ${EndIf}

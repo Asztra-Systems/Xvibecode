@@ -1,3 +1,5 @@
+From taffy 0.16.1, https://github.com/DioxusLabs/taffy/blob/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE
+
 MIT License
 
 Copyright (c) 2018 Visly Inc.
