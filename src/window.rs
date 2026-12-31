@@ -1,9 +1,12 @@
 //! The window: the explorer and the work area, what comes up over them, and what the
 //! tabs show.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use floem::ViewId;
 use floem::accesskit::Role;
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{Point, Rect};
@@ -65,6 +68,8 @@ pub fn view(app: App) -> impl IntoView {
         ))
         .children(xvc_core::resize_edges(app.maximized));
     let id = whole.view_id();
+    let presses = Rc::<Presses>::default();
+    let left = presses.clone();
     whole
         .window_title(move || match app.current_tab() {
             None => "Xvibecode".into(),
@@ -79,7 +84,8 @@ pub fn view(app: App) -> impl IntoView {
             listener::KeyDown,
             EventCallbackConfig { phases: Phases::CAPTURE_AND_TARGET },
             move |cx, pressed| {
-                if !shortcut(app, &pressed.event) {
+                let holder = (cx.window_state.focused_view(), app.is_covered());
+                if !presses.is_left_over(&pressed.event, holder) && !shortcut(app, &pressed.event) {
                     return EventPropagation::Continue;
                 }
                 cx.prevent_default();
@@ -129,6 +135,7 @@ pub fn view(app: App) -> impl IntoView {
             }
         })
         .on_event_cont(listener::WindowLostFocus, move |_, _| {
+            left.0.borrow_mut().clear();
             // Files from another program come while that one is in use.
             if app.drag.with_untracked(|drag| drag.as_ref().is_some_and(|drag| matches!(drag.held, Held::Files(_)))) {
                 app.cancel_drag();
@@ -137,6 +144,28 @@ pub fn view(app: App) -> impl IntoView {
         .on_event_cont(listener::WindowMaximizeChanged, move |_, is_maximized| app.maximized.set(*is_maximized))
         .on_event_cont(listener::ThemeChanged, move |_, theme| app.show_colors(*theme, app.accent.get_untracked()))
         .style(move |s| s.size_full().apply(theme::window(app.colors())))
+}
+
+/// Where the keyboard was when each Enter, or Escape, went down last: the view that had it, and whether something lay
+/// over the window. That gets the keys as soon as it is there, and the keyboard a moment later.
+#[derive(Default)]
+struct Presses(RefCell<HashMap<Code, (Option<ViewId>, bool)>>);
+
+impl Presses {
+    /// Whether this is the repeat of an Enter, or an Escape, that went down somewhere else. That one has chosen
+    /// something or put it away, and is not for the text or the shell that has the keyboard since. The next press counts
+    /// by itself, also when nothing was heard of the release. Every other key goes on for as long as it is held.
+    fn is_left_over(&self, pressed: &KeyboardEvent, holder: (Option<ViewId>, bool)) -> bool {
+        if !matches!(pressed.key, Key::Named(NamedKey::Enter | NamedKey::Escape)) {
+            return false;
+        }
+        let mut presses = self.0.borrow_mut();
+        if pressed.repeat {
+            return presses.get(&pressed.code) != Some(&holder);
+        }
+        presses.insert(pressed.code, holder);
+        false
+    }
 }
 
 /// Control and Shift as they are after this key.

@@ -336,12 +336,16 @@ impl App {
 
     /// Give the keyboard back to what had it last. What has come up over that keeps it.
     pub fn return_keyboard(self) {
-        let is_covered = self.question.with_untracked(Option::is_some)
-            || self.menu.with_untracked(Option::is_some)
-            || self.quick.is_open.get_untracked();
-        if let Some(view) = self.keyboard.get_untracked().filter(|view| !is_covered && view.is_valid()) {
+        if let Some(view) = self.keyboard.get_untracked().filter(|view| !self.is_covered() && view.is_valid()) {
             view.request_focus();
         }
+    }
+
+    /// Whether something lies over the window, which has the keyboard then.
+    pub fn is_covered(self) -> bool {
+        self.question.with_untracked(Option::is_some)
+            || self.menu.with_untracked(Option::is_some)
+            || self.quick.is_open.get_untracked()
     }
 
     /// Ask something. It takes the place of what is over the window, which would have no keyboard afterwards.

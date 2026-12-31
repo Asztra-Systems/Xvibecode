@@ -1,6 +1,7 @@
 //! Quick Open and the search in all folders.
 
 use super::*;
+use crate::disk::Kind;
 
 const BOTH: Modifiers = Modifiers::CONTROL.union(Modifiers::SHIFT);
 
@@ -68,6 +69,113 @@ fn enter_waits_for_the_answer_to_what_was_typed() {
     test.window.key_press(Key::Named(NamedKey::Enter), Code::Enter, Modifiers::default());
     test.until_found();
     assert!(test.app.active_file_untracked().unwrap().path.get_untracked().ends_with("notes é ✓.txt"));
+}
+
+impl Test {
+    /// Hold a key as a keyboard does. The first repeats come before the next frame, the others after it.
+    fn hold(&mut self, key: NamedKey, code: Code) {
+        self.window.dispatch_event(pressed(key, code, false));
+        self.go_on_holding(key, code);
+    }
+
+    fn go_on_holding(&mut self, key: NamedKey, code: Code) {
+        for count in 0..11 {
+            self.window.dispatch_event(pressed(key, code, true));
+            if count > 2 {
+                self.settle();
+            }
+        }
+    }
+}
+
+fn pressed(key: NamedKey, code: Code, repeat: bool) -> Event {
+    Event::Key(KeyboardEvent { key: Key::Named(key), code, repeat, ..KeyboardEvent::default() }.into())
+}
+
+#[test]
+fn an_enter_that_is_still_held_after_it_chose_writes_into_no_file() {
+    for code in [Code::Enter, Code::NumpadEnter] {
+        // One that is not open yet, one behind the other, and the one that had the keyboard before.
+        for (name, path) in
+            [("notes left", "notes é ✓.txt"), ("left main", "src/main.rs"), ("right main", "src/main.rs")]
+        {
+            let mut test = Test::new();
+            let files = [test.file("left/app", "src/main.rs"), test.file("right/app", "src/main.rs")];
+            test.control("p");
+            test.write(name);
+            test.until_found();
+            test.hold(NamedKey::Enter, code);
+            test.until_found();
+            test.go_on_holding(NamedKey::Enter, code);
+            let front = test.app.active_file_untracked().unwrap();
+            assert!(front.path.get_untracked().ends_with(path), "{name}");
+            assert!(!unsaved(&front) && files.iter().all(|file| !unsaved(file)), "{name}: {:?}", text(&front));
+            // A press of its own counts at once, and so do its repeats.
+            let before = text(&front);
+            test.hold(NamedKey::Enter, code);
+            assert_eq!(text(&front).matches('\n').count(), before.matches('\n').count() + 12, "{name}");
+        }
+        let mut test = Test::new();
+        test.search_for("MAIN");
+        test.key(Key::Named(NamedKey::ArrowDown), Modifiers::default());
+        test.hold(NamedKey::Enter, code);
+        test.until_found();
+        test.go_on_holding(NamedKey::Enter, code);
+        let front = test.app.active_file_untracked().unwrap();
+        assert!(!unsaved(&front), "{:?}", text(&front));
+    }
+}
+
+/// Escape takes back what stands in the line of this shell.
+#[test]
+fn a_key_that_put_away_what_lay_over_a_shell_is_not_for_the_shell() {
+    let mut test = Test::new();
+    let terminal = test.terminal("left/app");
+    test.write("some");
+    test.wait_for(|| screen(&terminal).contains(">some"));
+    test.app.quick.open(test.app);
+    test.settle();
+    test.hold(NamedKey::Escape, Code::Escape);
+    test.go_on_holding(NamedKey::Escape, Code::Escape);
+    assert!(!test.app.quick.is_open.get_untracked() && test.app.terminal_in_use().is_some());
+    test.write("thing");
+    test.wait_for(|| screen(&terminal).contains(">something"));
+    // One of its own counts.
+    test.hold(NamedKey::Escape, Code::Escape);
+    test.write("else");
+    test.wait_for(|| screen(&terminal).contains(">else"));
+}
+
+#[test]
+fn a_held_enter_that_named_a_file_writes_nothing_into_it() {
+    let mut test = Test::new();
+    let root = test.root("left/app");
+    test.app.begin_new(&root, root.path.clone(), Kind::File);
+    test.settle();
+    test.write("new.txt");
+    test.hold(NamedKey::Enter, Code::Enter);
+    test.until_found();
+    test.go_on_holding(NamedKey::Enter, Code::Enter);
+    let file = test.app.active_file_untracked().unwrap();
+    assert_eq!((text(&file).as_str(), test.disk("left/app/new.txt").as_str(), unsaved(&file)), ("", "", false));
+}
+
+/// It may have chosen something there, as in a window of Windows that opens a file.
+#[test]
+fn an_enter_that_went_down_in_another_window_is_for_nothing_here() {
+    use floem::event::WindowEvent;
+    let mut test = Test::new();
+    let file = test.file("left/app", "src/main.rs");
+    test.hold(NamedKey::Enter, Code::Enter);
+    let before = text(&file);
+    test.window.dispatch_event(Event::Window(WindowEvent::FocusLost));
+    test.settle();
+    test.window.dispatch_event(Event::Window(WindowEvent::FocusGained));
+    test.settle();
+    test.go_on_holding(NamedKey::Enter, Code::Enter);
+    assert_eq!(text(&file), before);
+    test.hold(NamedKey::Enter, Code::Enter);
+    assert_eq!(text(&file).len(), before.len() + 12);
 }
 
 #[test]
