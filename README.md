@@ -10,7 +10,7 @@ There is no setup program to download yet. You can [make one](packaging/windows/
 
 ## Build and run
 
-Install [Git](https://git-scm.com/downloads/win), [Rust with rustup](https://rustup.rs/) and [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++** and a Windows SDK. The repository pins the Rust toolchain.
+Install [Git](https://git-scm.com/downloads/win), [Rust with rustup](https://rustup.rs/) and [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++** and a Windows SDK. The repository pins the Rust toolchain. The first build needs the internet: Cargo fetches the libraries, among them [XVC Core](https://github.com/Asztra-Systems/XVC-Core), which starts the window, arranges the tabs and saves files, at the commit that `Cargo.toml` names.
 
 ```powershell
 git clone https://github.com/Asztra-Systems/Xvibecode.git
@@ -25,4 +25,10 @@ To open several folders at launch, pass their paths as arguments.
 .\target\release\xvibecode.exe "C:\dev\frontend" "C:\dev\backend"
 ```
 
-[How to use it](docs/functionality.md) · [Apache 2.0](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+[How to use it](docs/functionality.md) · [What was checked, and what is missing](docs/capabilities.md)
+
+## License
+
+Copyright 2026 Danny Phung. An Asztra Systems project.
+
+Xvibecode is under the [Apache License 2.0](LICENSE). Pass its [notice](NOTICE) and the [third-party notices](THIRD-PARTY-NOTICES.md) on with it.

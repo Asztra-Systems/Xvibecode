@@ -103,6 +103,7 @@ Section
   ; The shortcut starts the program in this folder.
   SetOutPath "$INSTDIR"
   File "..\..\LICENSE"
+  File "..\..\NOTICE"
   File "..\..\THIRD-PARTY-NOTICES.md"
   File "/oname=xvibecode.exe" "${PROGRAM}"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\xvibecode.exe"
@@ -127,6 +128,7 @@ Section Uninstall
   !insertmacro WAIT_UNTIL_CLOSED
   Delete "$INSTDIR\xvibecode.exe"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\NOTICE"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\licenses\LICENSE-eXposition-Sans.txt"
   Delete "$INSTDIR\licenses\LICENSE-Lucide.txt"

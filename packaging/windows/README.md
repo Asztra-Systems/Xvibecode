@@ -2,7 +2,7 @@
 
 `build.ps1` builds the release for x64, gathers the licenses of everything in it, and packs both into `target\installer\Xvibecode-<version>-windows-x64-setup.exe`. The version is the one in `Cargo.toml`. At the end it prints sizes and SHA-256 hashes.
 
-It needs what an ordinary build needs, and [NSIS 3](https://nsis.sourceforge.io).
+It needs what an ordinary build needs, and [NSIS 3](https://nsis.sourceforge.io). The license of the font comes from the folder where Cargo keeps XVC Core.
 
 ```powershell
 .\packaging\windows\build.ps1
